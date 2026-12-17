@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -35,7 +36,7 @@ from serving_runtime.policy.policy import load_policy
 from serving_runtime.policy.policy_bundle import verify_policy_bundle
 
 ROOT = Path(__file__).resolve().parents[1]
-LAB = ROOT / "deploy/gpu-lab"
+LAB = ROOT / "lab/gpu-lab"
 
 
 def _a4_root_lstat(root):
@@ -99,7 +100,7 @@ class BundleToolsTest(unittest.TestCase):
         self.out = self.root / "out"
 
     def _build(self, engine):
-        lab = ROOT / ("deploy/gpu-lab-sglang" if engine == "sglang" else "deploy/gpu-lab")
+        lab = ROOT / ("lab/gpu-lab-sglang" if engine == "sglang" else "lab/gpu-lab")
         self.server_path.write_bytes((ROOT / "tests/fixtures" / f"bundle-server-{engine}.json").read_bytes())
         intent_path = self.root / f"{engine}-intent.json"
         intent_path.write_text(
@@ -661,6 +662,9 @@ class BundleToolsTest(unittest.TestCase):
             self.assertEqual(app.policy_status()["approval"]["state"], "verified")
             self.assertTrue(app.policy_status()["gateway_active"])
             app._server = MagicMock(server_address=("127.0.0.1", 18080))
+            stop = signal.getsignal(signal.SIGTERM)
+            self.assertTrue(callable(stop))
+            stop(signal.SIGTERM, None)
             return app
 
         backend = self.root / "backend.json"
@@ -670,7 +674,6 @@ class BundleToolsTest(unittest.TestCase):
         }))
         with (
             patch.object(GatewayApp, "start", autospec=True, side_effect=start) as startup,
-            patch("threading.Event.wait", return_value=None),
             redirect_stdout(io.StringIO()),
         ):
             self.assertEqual(main([
@@ -803,3 +806,27 @@ def test_d3_permission_error_precedes_bundle_root_metadata_check(tmp_path):
         pytest.raises(PermissionError, match="--dry-run도 sudo"),
     ):
         apply_bundle(str(tmp_path / "bundle"), str(root), "ctx", "ns", "http://127.0.0.1:8080", None, dry_run=True)
+
+
+class GatewayEndpointTests(unittest.TestCase):
+    def test_forward_target_and_port_use_operator_settings(self):
+        from serving_runtime.common.kube_context import gateway_port
+        from serving_runtime.operations.bundle_tools import _port_forward
+        with patch.dict(os.environ, BYUL_GATEWAY_DEPLOYMENT="new-api.v2", BYUL_GATEWAY_PORT="12345"):
+            with patch("subprocess.Popen", side_effect=OSError("stop before kubectl")) as run:
+                with self.assertRaisesRegex(OSError, "stop before kubectl"):
+                    with _port_forward("local", "other", None, gateway_port()):
+                        self.fail()
+                argv = run.call_args.args[0]
+                self.assertIn("deployment/new-api.v2", argv)
+                self.assertIn(":12345", argv)
+                self.assertIn("other", argv)
+
+    def test_invalid_target_or_port_fails_closed(self):
+        from serving_runtime.common.kube_context import gateway_port, gateway_resource
+        for name, port in [("", ""), ("../bad", "0"), ("--help", "65536"), ("pod/x", "12:34")]:
+            with patch.dict(os.environ, BYUL_GATEWAY_DEPLOYMENT=name, BYUL_GATEWAY_PORT=port):
+                with self.assertRaises(ValueError):
+                    gateway_resource()
+                with self.assertRaises(ValueError):
+                    gateway_port()

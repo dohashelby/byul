@@ -114,7 +114,9 @@ def _memory_runtime(monkeypatch, run_dir, *, failure=None, conflict=False):
         def is_running(self, *args, **kwargs):
             return True
 
-    def probes(docker, network, requests, timeout, suffix):
+    def probes(docker, network, requests, timeout, suffix, *, remaining=None):
+        if suffix == "ready-engine":
+            assert remaining is not None and 0 < timeout <= remaining
         return [{"outcome": 200, **(
             {"body": json.dumps({"version": docker.version})} if req["id"] == "version" else {})}
                 for req in requests]

@@ -8,11 +8,17 @@ import hashlib,importlib,inspect,ipaddress,os,re,socket,ssl,sys,threading,time,t
 from pathlib import Path
 
 RUNTIME_SOURCE={
+ 'serving_runtime.gateway.auth':'7f619efb9b852eaa3a360127827097f423f569bce6ad229ce266f9b25cce97f7',
+ 'serving_runtime.gateway.request_flow':'40e58fe32db6065f0b59e5a8c8f35068f17d895f5aa0ae1d954b29375c9ed483',
+ 'serving_runtime.gateway.http_handler':'97c8df579c11a9cc750abd2e13d74def048a4785754167a9eb35c515131d1343',
+ 'serving_runtime.gateway.validator':'dd9623f268ec6a6a894d6a3efbe9bd49ca4e275098931707206a6583c5e72c9e',
+ 'serving_runtime.gateway.request_validation':'d7dd0847795bd0150831ef78033780ffb96c214adbffd31df0757f488a0e6904'}
+LEGACY_LF={
  'serving_runtime.gateway.auth':'a90c41a7d21b4250a8029bbf6fc31ce8c2f7e77f7a41b9f6e2b1d0ef63f564ee',
  'serving_runtime.gateway.request_flow':'4f4b7fdac31207814683f35f0e711e7979468922e4df5a6322d2c09c44328d13',
  'serving_runtime.gateway.http_handler':'afe8cfcf3ab2a722787c6054f5aae9299b40a15995f511b1aeb340bfb781bc31',
  'serving_runtime.gateway.validator':'916a5b21f6248af700b504e178ca3e7d5a1df40ea9f725755db847b0aebfe318'}
-RUNTIME_SOURCE_VARIANTS={'reviewed_lf':RUNTIME_SOURCE,'reviewed_main_crlf':{
+RUNTIME_SOURCE_VARIANTS={'reviewed_lf':RUNTIME_SOURCE,'legacy_lf':LEGACY_LF,'reviewed_main_crlf':{
  'serving_runtime.gateway.auth':'5db6cc0e237166f1eeabbb75c3b3c386ca5f914dfc8fabe43de843d3d17a086b',
  'serving_runtime.gateway.request_flow':'2a708a5e88e9a6f61966694336fb4bb81c80c6aa82a52599348b9cb1cbe6a0d0',
  'serving_runtime.gateway.http_handler':'c13f499e009fd4fc60f4635c167a32062bab91fc6cf692621e375b11296aa588',
@@ -78,18 +84,31 @@ class GatewayAuthMonitor:
     def _safe_emit(self,event,value):
         try:self.emit(event,value)
         except BaseException:self.counts['metadata_failures']+=1
+    def _flow_gates(self):
+        flow = self.modules['serving_runtime.gateway.request_flow']
+        module = self.modules.get('serving_runtime.gateway.request_validation', flow)
+        owner = flow.RequestFlow if module is flow else module.RequestValidation
+        rejection = vars(owner)['_auth_rejection']
+        authenticate = vars(owner)['_authenticate_request']
+        # An override on RequestFlow must never silently replace an inherited gate.
+        if (type(rejection) is not staticmethod
+                or inspect.getattr_static(flow.RequestFlow, '_auth_rejection') is not rejection
+                or inspect.getattr_static(flow.RequestFlow, '_authenticate_request') is not authenticate):
+            raise ValueError('C_GATEWAY_AUTH_RUNTIME_CODE_CHANGED')
+        return module, owner.__name__, rejection.__func__, authenticate
+
     def _sources(self):
         for name,pin in self.runtime_source.items():
             module=importlib.import_module(name);raw=Path(module.__file__).read_bytes()
             if _digest(raw)!=pin:raise ValueError('C_GATEWAY_AUTH_RUNTIME_SOURCE_CHANGED')
             self.modules[name]=module
-        auth=self.modules['serving_runtime.gateway.auth'];flow=self.modules['serving_runtime.gateway.request_flow'];http=self.modules['serving_runtime.gateway.http_handler']
+        auth=self.modules['serving_runtime.gateway.auth'];http=self.modules['serving_runtime.gateway.http_handler']
         # Runtime v3 keeps the parsed result in the shared API-role helper.
         # Only calls from the original read wrapper belong to this observer.
         # The fixed CRLF image still performs that decision in authorize_read.
         self.read_wrapper = None
         read_name = 'authorize_read'
-        if self.runtime_source == RUNTIME_SOURCE:
+        if self.runtime_source in (RUNTIME_SOURCE, LEGACY_LF):
             read_name = '_authorize_api_role'
             wrapper = vars(auth.AuthState)['authorize_read']
             source = compile(Path(auth.__file__).read_bytes(), auth.__file__, 'exec',
@@ -99,9 +118,10 @@ class GatewayAuthMonitor:
                     or expected is None or self.code_digest(wrapper.__code__) != self.code_digest(expected)):
                 raise ValueError('C_GATEWAY_AUTH_RUNTIME_CODE_CHANGED')
             self.read_wrapper = (wrapper, wrapper.__code__)
-        selected=[('role_gate',flow,vars(flow.RequestFlow)['_auth_rejection'].__func__,'RequestFlow._auth_rejection'),
+        module, owner, rejection, authenticate = self._flow_gates()
+        selected=[('role_gate',module,rejection,owner+'._auth_rejection'),
             ('read_gate',auth,vars(auth.AuthState)[read_name],'AuthState.' + read_name),
-            ('caller_auth',flow,vars(flow.RequestFlow)['_authenticate_request'],'RequestFlow._authenticate_request'),
+            ('caller_auth',module,authenticate,owner+'._authenticate_request'),
             ('caller_get',http,vars(http.Handler)['do_GET'],'Handler.do_GET'),
             ('caller_post',http,vars(http.Handler)['do_POST'],'Handler.do_POST'),
             ('caller_transport',http,vars(http.Handler)['handle_one_request'],'Handler.handle_one_request')]
@@ -117,17 +137,17 @@ class GatewayAuthMonitor:
         self.Decision=self.modules['serving_runtime.gateway.validator'].Decision
     def _unchanged(self):
         try:
-            auth=self.modules['serving_runtime.gateway.auth'];flow=self.modules['serving_runtime.gateway.request_flow'];http=self.modules['serving_runtime.gateway.http_handler']
+            auth=self.modules['serving_runtime.gateway.auth'];http=self.modules['serving_runtime.gateway.http_handler']
             read_gate = vars(auth.AuthState)['authorize_read']
             if self.read_wrapper is not None:
                 fn, code = self.read_wrapper
                 if read_gate is not fn or read_gate.__code__ is not code:
                     return False
                 read_gate = vars(auth.AuthState)['_authorize_api_role']
-            current=[vars(flow.RequestFlow)['_auth_rejection'].__func__,read_gate,
-                vars(flow.RequestFlow)['_authenticate_request'],vars(http.Handler)['do_GET'],vars(http.Handler)['do_POST'],vars(http.Handler)['handle_one_request']]
+            _, _, rejection, authenticate = self._flow_gates()
+            current=[rejection,read_gate,authenticate,vars(http.Handler)['do_GET'],vars(http.Handler)['do_POST'],vars(http.Handler)['handle_one_request']]
             return all(fn is actual and fn.__code__ is code for (fn,code),actual in zip(self.snapshots,current))
-        except (AttributeError,KeyError,TypeError):return False
+        except (AttributeError,KeyError,TypeError,ValueError):return False
     def start(self):
         if self.started or self.stopped:raise ValueError('C_GATEWAY_AUTH_MONITOR_ALREADY_USED')
         monitoring=getattr(sys,'monitoring',None)

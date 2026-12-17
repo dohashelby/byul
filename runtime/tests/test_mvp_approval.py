@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import tempfile
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -171,6 +172,48 @@ class ApprovalVerifierTests(unittest.TestCase):
         self.assertEqual(verify().state, "unverified")
         self.approvals_path.write_text("{broken", encoding="utf-8")
         self.assertEqual(verify().state, "error")
+
+    def test_concurrent_verification_never_borrows_another_policy_result(self):
+        verifier = HashListApprovalVerifier(self.approvals_path)
+        self.write(approval_document(self.policy_path))
+        raw = self.policy_path.read_bytes()
+        started, release = threading.Event(), threading.Event()
+        original = verifier._verify_entries
+
+        def staged(entries, content, *args):
+            if content == delayed:
+                started.set()
+                self.assertTrue(release.wait(5))
+            return original(entries, content, *args)
+
+        verifier._verify_entries = staged
+
+        def verify(content):
+            return verifier.verify(content, "approval-test", "1", "LAB-APPROVAL-TEST",
+                                   now=datetime(2026, 10, 25, tzinfo=timezone.utc))
+
+        delayed = raw + b" "
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            older = pool.submit(verify, delayed)
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertEqual(verify(raw).state, "verified")
+            finally:
+                release.set()
+            self.assertEqual(older.result().state, "rejected")
+            self.assertEqual(older.result().reason_code, "POLICY_APPROVAL_HASH_MISMATCH")
+
+            started.clear()
+            release.clear()
+            delayed = raw
+            older = pool.submit(verify, delayed)
+            try:
+                self.assertTrue(started.wait(5))
+                self.assertEqual(verify(raw + b" ").state, "rejected")
+            finally:
+                release.set()
+            self.assertEqual(older.result().state, "error")
+            self.assertEqual(older.result().reason_code, "POLICY_APPROVAL_SUPERSEDED")
 
     def test_stale_success_cannot_revive_a_removed_approval(self) -> None:
         # Request A reads the old list and stalls; request B reads the new list

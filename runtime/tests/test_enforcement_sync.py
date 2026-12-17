@@ -451,7 +451,9 @@ class SyncEntryTests(unittest.TestCase):
         agent = Agent(Mock(), Config("server", "/unused", "test", "test"))
         pods = [
             {
-                "metadata": {"name": "daemon-" + str(i)},
+                "metadata": {"name": "daemon-" + str(i), "ownerReferences": [
+                    {"controller": True, "kind": "DaemonSet", "name": "tetragon", "uid": "ds-uid"},
+                ]},
                 "spec": {"nodeName": "node-" + str(i)},
                 "status": {"containerStatuses": [{"name": "tetragon", "ready": True}]},
             }
@@ -469,7 +471,7 @@ class SyncEntryTests(unittest.TestCase):
         ]
         agent.run = Mock(
             side_effect=[
-                result({"status": {"desiredNumberScheduled": 2, "numberReady": 2}}),
+                result({"metadata": {"uid": "ds-uid"}, "status": {"desiredNumberScheduled": 2, "numberReady": 2}}),
                 result({"items": pods}),
                 result({}),
                 result({}),
@@ -479,7 +481,7 @@ class SyncEntryTests(unittest.TestCase):
         tool.parse_policy_row.side_effect = [dict(mode="monitor", state="enabled")] * 2
         agent.run.reset_mock(side_effect=True)
         agent.run.side_effect = [
-            result({"status": {"desiredNumberScheduled": 2, "numberReady": 2}}),
+            result({"metadata": {"uid": "ds-uid"}, "status": {"desiredNumberScheduled": 2, "numberReady": 2}}),
             result({"items": pods}),
             result({}),
             result({}),

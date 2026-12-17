@@ -1,0 +1,24 @@
+.layout {
+  display: grid;
+  grid-template-columns: minmax(205px, 1fr) minmax(0, 3fr);
+  gap: 16px;
+  align-items: start;
+}
+.layout > * { min-width: 0; overflow-wrap: anywhere; }
+.members { max-height: 51vh; overflow: auto; display: grid; gap: 6px; }
+.members button { justify-content: space-between; white-space: normal; text-align: left; }
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+}
+.fields label { display: grid; gap: 6px; font-size: 14px; min-width: 0; }
+.fields input, .fields select { width: 100%; min-width: 0; }
+.actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.values { display: grid; margin: 0; gap: 6px; }
+.values div { display: grid; grid-template-columns: 1fr 2fr 1fr; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--border); }
+.values dd { margin: 0; }
+@media(max-width: 760px) {
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .members { max-height: 180px; }
+}

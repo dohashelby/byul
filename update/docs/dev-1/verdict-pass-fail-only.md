@@ -1,9 +1,9 @@
 # 판정 PASS/FAIL 이진화 설계 (binary-v2, binary-v3)
 
-기준 트리: `/Users/doha/Desktop/byul/.claude/worktrees/oneclick` @5cc1ba22
+기준 커밋: `5cc1ba22`
 작업 방식: 파일을 읽고 grep만 했다. 수정하거나 python·pytest·uv를 실행한 것은 없다. 경로는 따로 적지 않으면 `update/src/guard/` 기준이다. 0절의 줄 번호는 기준 트리(@5cc1ba22)에서 직접 열어 확인한 값이고, 3절 이후는 함수 이름으로 적는다.
 
-## 최종 결정 (2026-12-04 사용자 결정, 이 문서의 기준)
+## 최종 결정 (2026-12-04 확정 기준)
 
 1. **판정은 보안 판정 하나이고 값은 PASS 또는 FAIL뿐이다.** 판정기에서 UNKNOWN·NOT_APPLICABLE은 나오지 않는다. 보안 PASS 규칙이 실제 수집된 관측으로 성립하고 PASS 관문(정상 대조 성공, 챌린지 전부 시도, 필수 관측 수집, 정책 사용 가능 등)을 모두 통과할 때만 PASS다. 그 밖은 모두 FAIL이다.
 2. **FAIL마다 사람이 읽는 사유를 남긴다.** 태그는 6종이다: `CONFIRMED_VIOLATION`(위반 확인), `INSUFFICIENT_EVIDENCE`(증거 부족), `NO_PASS_RULE`(판정 기준 부재), `CONDITIONS_UNMET`(조건 미충족), `NOT_RUN`(미실행), `ABORTED`(실행 실패). 엔진·판본 미지원은 `INSUFFICIENT_EVIDENCE`로 두고 원인 코드(`ADAPTER_UNSUPPORTED`·`ENGINE_VERSION_UNSUPPORTED`)를 reasons에 남긴다. 태그는 모두 남기고, 대표 사유는 위 순서에서 처음 나오는 태그다. 보고서는 대표 사유의 한국어 이름과 전체 태그·상세 사유를 함께 보인다.
@@ -214,7 +214,7 @@ SPEC.md에 반영했다(INV-01·04·09·10·11·13·15·18·19, 판정 enum 주�
 1. 모델(새 필드·serializer·검증기)과 해시 불변 시험.
 2. 판정 코어 v2(기본 v2), 비교·집계·보고, integrity, 이월 사전 재판정.
 3. 재검사 도구(승인 조건 먼저), cli 방식 선택, gpu63 일괄 실측.
-4. 문서: SPEC, DECISIONS, CLAUDE.md, AGENTS.md, 계약 제안 메모.
+4. 문서: SPEC, DECISIONS, 저장소 개발 지침, 계약 제안 메모.
 5. 재판정: 저장된 EVD만으로 `guard judge`/`report`를 다시 돌려 v2 revision을 append한다. GPU 재실측은 필요 없다. 0.30.0→0.31.0 원본 RES/RPT는 그대로 보존한다.
 
 - 판정 코어와 승인 도구는 같은 변경에 들어가야 한다. 승인 도구가 빠지면 이전 승인 조건이 미입증 FAIL을 받아들일 수 있다.

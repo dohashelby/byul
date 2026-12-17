@@ -6,6 +6,17 @@ from serving_runtime.observation.query import QueryError
 
 def serve_requests_list(self, query: str) -> None:
     params = parse_qs(query, keep_blank_values=True)
+    if "dashboard" in params:
+        if params != {"dashboard": ["1"]}:
+            self._send_query_error(400, "INVALID_QUERY", "dashboard must be used alone")
+            return
+        try:
+            page = self.dependencies.queries.dashboard_requests()
+        except OSError:
+            self._send_query_error(503, "QUERY_UNAVAILABLE", "request journal is unavailable")
+            return
+        self._send_json(200, page)
+        return
     result = params.get("result", [None])[0] or None
     raw_limit = params.get("limit", ["200"])[0]
     try:

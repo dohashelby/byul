@@ -85,12 +85,12 @@ assert len(rows) == 2 and all(row["stage"] == "chat_template_render" for row in 
 def test_only_environment_a_lab_overlay_installs_lab_wheel(tmp_path):
     from test_engine_audit_deploy import _base_engine_deployment
 
-    lab = ROOT / "deploy/gpu-lab-split-full-lab"
+    lab = ROOT / "lab/gpu-lab-split-full-lab"
     assert (lab / "kustomization.yaml").is_file()
     if shutil.which("kubectl") is None:
         pytest.skip("kubectl kustomize required")
     (tmp_path / "engine.yaml").write_text(yaml.safe_dump(_base_engine_deployment()))
-    shutil.copyfile(ROOT / "deploy/gpu-lab-split/engine-audit.patch.yaml", tmp_path / "product-audit.yaml")
+    shutil.copyfile(ROOT / "lab/gpu-lab-split/engine-audit.patch.yaml", tmp_path / "product-audit.yaml")
     shutil.copytree(lab, tmp_path / lab.name)
     product = {
         "apiVersion": "kustomize.config.k8s.io/v1beta1", "kind": "Kustomization",

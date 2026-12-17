@@ -1,8 +1,9 @@
+import type { VerificationResult } from "../api/types";
 import { RuntimeIndicator } from "./runtime/ui/RuntimeIndicator";
 import { Technical } from "./runtime/ui/RuntimeChrome";
 import runtimeUi from "./runtime/ui/runtime-ui.module.css";
 import { useEffect, useId, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import ui from "../components/ui.module.css";
 import styles from "./RuntimeOperations.module.css";
 import { CHECK_LABELS, SESSION_CREDENTIAL, operationApi, type Actor, type Operation, type AgentState, type Operations, type Readiness } from "../api/operations";
@@ -17,8 +18,11 @@ const CAPABILITY_REASONS = {
   capability_missing: "미확인: 차단 능력 정보 또는 커널 정보 없음",
 };
 
-function LabSettingsBadge({ data }: { data: Operations | null }) {
-  if (!data || (data.monitor_seconds >= 86400 && !data.lab_self_approval)) return null;
+function MonitorSettings({ data }: { data: Operations | null }) {
+  if (!data) return null;
+  if (data.monitor_seconds >= 86400 && !data.lab_self_approval) {
+    return <p className="small muted">플랫폼 최소 감시 기간 {data.monitor_seconds}초 · 본인 요청 승인 불가 · 에이전트의 감시 기간이 더 길면 해당 기간 적용</p>;
+  }
   return <div><RuntimeIndicator tone="attention">
     LAB 설정: 모니터 기간 {data.monitor_seconds}초 · 자기 승인 {data.lab_self_approval ? "허용" : "비허용"}
   </RuntimeIndicator></div>;
@@ -40,22 +44,40 @@ export function OperationCredentials({ token, setToken, actor, unknownRoleLabel 
   </div>;
 }
 
-export function BundleApplyRequest({ policyId, revision, environmentId, environmentRevision, confirmed }: {
-  policyId: string; revision: number | null; environmentId: string; environmentRevision: number | null; confirmed: boolean;
+export function BundleApplyRequest({ policyId, revision, environmentId, environmentRevision, confirmed, requireApprovalId, profileKnown, approvedBundle, report }: {
+  approvedBundle?: string; report?: VerificationResult["report_ref"];
+  policyId: string; revision: number | null; environmentId: string; environmentRevision: number | null; confirmed: boolean; requireApprovalId: boolean; profileKnown: boolean;
 }) {
   const [token, setToken] = useOperationToken();
   const [server, setServer] = useState("");
   const [expected, setExpected] = useState("");
   const serverHelp = useId();
   const expectedHelp = useId();
+  const [approvedId, setApprovedId] = useState(approvedBundle ?? "");
+  const [agents, setAgents] = useState<AgentState[]>([]);
+  const [operation, setOperation] = useState("");
+  const agent = agents.find(a => a.server === server);
+  async function refreshServers() {
+    try {
+      const latest = await operationApi<Operations>(token);
+      setAgents(latest.agents); setServer(""); setExpected(""); setMessage(latest.agents.length ? "" : "상태를 보고한 운영 서버가 없습니다.");
+    } catch {
+      setAgents([]); setServer(""); setExpected(""); setMessage("운영 서버 목록을 확인할 수 없습니다.");
+    }
+  }
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   async function request() {
+    if (report && (!agentFresh(agent) || !agent?.current || agent.current.bundle_id !== expected)) {
+      setMessage("서버 상태를 다시 조회하세요."); return;
+    }
     setPending(true);
     try {
       const item = await operationApi<{ id: string }>(token, "", { kind: "bundle.apply", server,
+        bundle_id: requireApprovalId ? approvedId.trim() : undefined, approved_update_report: report,
         expected: { bundle_id: expected, approval: "verified" }, policy_id: policyId, policy_revision: revision,
         environment_id: environmentId, environment_revision: environmentRevision });
+      setOperation(item.id);
       setMessage(`적용 요청 등록: ${item.id} · 별도 승인 필요`);
     } catch (error) { setMessage(error instanceof Error ? error.message : "요청 실패"); }
     finally { setPending(false); }
@@ -63,8 +85,21 @@ export function BundleApplyRequest({ policyId, revision, environmentId, environm
   return <div className="stack">
     <h3>서버 적용 요청</h3>
     <p className="small muted">선택한 정책과 환경을 서버에 적용하도록 요청합니다. 요청은 별도 승인을 거쳐 실행됩니다.</p>
+    {requireApprovalId && <label className="small">승인받은 새 묶음 ID <input className="input"
+      value={approvedId} onChange={e => setApprovedId(e.target.value)} /></label>}
     <OperationCredentials token={token} setToken={setToken} unknownRoleLabel="" tokenHelp="운영 요청을 등록할 권한이 있는 토큰을 입력하세요." />
-    <div className="row wrap">
+    {report ? <div className="row wrap">
+      <button type="button" className="btn" disabled={pending || !token} onClick={refreshServers}>운영 서버 조회</button>
+      <label>대상 서버 <select className="select" disabled={pending} value={server} onChange={e => {
+        const target = agents.find(a => a.server === e.target.value);
+        setServer(e.target.value); setExpected(target?.current?.bundle_id ?? ""); setOperation(""); setMessage("");
+      }}>
+        <option value="">서버 선택</option>
+        {agents.map(a => <option key={a.server} disabled={!agentFresh(a) || !a.current} value={a.server}>
+          {a.server} · {a.current?.bundle_id ?? "현재 묶음 미확인"}{!agentFresh(a) ? " · 갱신 필요" : ""}
+        </option>)}
+      </select></label>
+    </div> : <div className="row wrap">
       <div className="stack">
         <label className="small">서버 ID <input className="input" aria-describedby={serverHelp} value={server} onChange={e => setServer(e.target.value)} /></label>
         <span className="small muted" id={serverHelp}>운영 요청 목록에 등록된 대상 서버의 ID입니다.</span>
@@ -73,10 +108,10 @@ export function BundleApplyRequest({ policyId, revision, environmentId, environm
         <label className="small">현재 적용 묶음 ID <input className="input" aria-describedby={expectedHelp} value={expected} onChange={e => setExpected(e.target.value)} /></label>
         <span className="small muted" id={expectedHelp}>대상 서버가 지금 사용 중인 묶음의 ID입니다.</span>
       </div>
-    </div>
+    </div>}
     <div className="row wrap">
-      <button className="btn btn-primary" type="button" onClick={request} disabled={pending || !confirmed || !token || !server || !expected || !environmentId || !environmentRevision}>적용 요청</button>
-      <Link className="btn" to="/runtime/operations">운영 요청 목록</Link>
+      <button className="btn btn-primary" type="button" onClick={request} disabled={pending || (!!report && !!operation) || !profileKnown || (requireApprovalId && !approvedId.trim()) || !confirmed || !token || !server || !expected || !environmentId || !environmentRevision}>적용 요청</button>
+      <Link className="btn" to={operation ? "/runtime/operations?operation=" + encodeURIComponent(operation) : "/runtime/operations"}>운영 요청 목록</Link>
     </div>
     {message && <p role="status">{message}</p>}
   </div>;
@@ -157,8 +192,8 @@ export function ModeRequests() {
     finally { setPending(false); }
   }
   return <section className="card card-pad stack"><h2>Tetragon 관측 상태</h2>
-    <LabSettingsBadge data={data} />
-    <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} unknownRoleLabel="역할 미확인(상태 조회 시 확인)" /><button className="btn" disabled={!token} onClick={load}>Tetragon 상태 조회</button></div>
+    <MonitorSettings data={data} />
+    <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} unknownRoleLabel="상태 조회 후 역할 표시" /><button className="btn" disabled={!token} onClick={load}>Tetragon 상태 조회</button></div>
     {data?.agents.map(agent => <div key={agent.server} className="stack"><strong>{agent.server} · 마지막 조회 {timeLabel(agent.last_poll_at)}</strong>
       {agent.policies.map(row => <div key={row.name} className="notice"><strong>{row.name} · {row.expected.mode}</strong>
         <PolicyChecks row={row} reportedAt={agent.at} />
@@ -234,7 +269,9 @@ export function RuntimeOperationsPage() {
   const [message, setMessage] = useState("");
   const [pending, setPending] = useState(false);
   const [filter, setFilter] = useState("");
-  const [selected, setSelected] = useState("");
+  const [params] = useSearchParams();
+  const operationId = params.get("operation") ?? "";
+  const [selected, setSelected] = useState(operationId);
   const [showSwitch, setShowSwitch] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [server, setServer] = useState("");
@@ -244,11 +281,11 @@ export function RuntimeOperationsPage() {
   tokenRef.current = token;
   useEffect(() => {
     let active = true;
-    setData(null); setSelected(""); setMessage(""); setShowSwitch(false);
+    setData(null); setSelected(operationId); setMessage(""); setShowSwitch(false);
     if (token) operationApi<Operations>(token).then(value => { if (active) setData(value); })
       .catch(e => { if (active) setMessage(e instanceof Error ? e.message : "조회 실패"); });
     return () => { active = false; };
-  }, [token]);
+  }, [token, operationId]);
   useEffect(() => {
     if (!showSwitch || advanced) return;
     const agent = data?.agents.find(a => a.server === server);
@@ -296,7 +333,7 @@ export function RuntimeOperationsPage() {
   const detail = data?.items.find(op => op.id === selected);
   const rows = (data?.items ?? []).filter(op => !filter || op.state === filter).slice().sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
   return <div className={`${runtimeUi.surface} stack`}><h1>운영 요청</h1>
-    <LabSettingsBadge data={data} />
+    <MonitorSettings data={data} />
     <div className="row wrap"><OperationCredentials token={token} setToken={setToken} actor={data?.actor} />
       <button className="btn" disabled={!token || pending} onClick={load}>운영 요청 조회</button></div>
     {message && <p role="status">{message}</p>}
@@ -323,8 +360,8 @@ export function RuntimeOperationsPage() {
     </section>
     {detail && <section className="card card-pad stack" aria-label="운영 요청 상세"><div className="row wrap"><h2>요청 상세 · {detail.id}</h2><button className="btn" onClick={() => setSelected("")}>상세 닫기</button></div>
       <p>{KIND_LABELS[detail.kind] ?? detail.kind} · {detail.server} · {stateLabel(detail)}</p>
-      <p>{progress(detail)}</p><p>요청자: {detail.requested_by} ({ROLE_LABELS[detail.requested_role ?? "runtime_operator"]})</p>
-      <p>승인자: {detail.approvals.map(a => `${a.token_id} (${ROLE_LABELS[a.role ?? "approver"]}) · ${timeLabel(a.at)}${a.self_approval ? " · LAB 자기 승인" : ""}`).join(", ") || "없음"}</p>
+      <p>{progress(detail)}</p><p>요청자: {detail.requested_by} ({detail.requested_role ? ROLE_LABELS[detail.requested_role] ?? detail.requested_role : "역할 미확인"})</p>
+      <p>승인자: {detail.approvals.map(a => `${a.token_id} (${a.role ? ROLE_LABELS[a.role] ?? a.role : "역할 미확인"}) · ${timeLabel(a.at)}${a.self_approval ? " · LAB 자기 승인" : ""}`).join(", ") || "없음"}</p>
       <p>요청 {timeLabel(detail.created_at)} · 가져감 {timeLabel(detail.claimed_at)} · 실행 {timeLabel(detail.running_at)} · 결과 {timeLabel(detail.result?.finished_at)}</p>
       <p>요청 시 현재 적용 묶음: {detail.expected?.bundle_id ?? "미확인"} · 대상 묶음 ID: {String(detail.payload?.bundle_id ?? "해당 없음")}</p>
       <p>실행 전 현재 적용 묶음: {detail.result?.before?.bundle_id ?? "미확인"} · 실행 후 현재 적용 묶음: {detail.result?.after?.bundle_id ?? "미확인"}</p>

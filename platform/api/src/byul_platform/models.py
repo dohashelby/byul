@@ -136,7 +136,13 @@ class RequestCounts(BaseModel):
     unknown: int
 
 
-class RequestSummary(BaseModel):
+class RequestTrendPoint(BaseModel):
+    recorded_at: str
+    outcome: Literal["allowed", "denied", "invalid", "engine_rejected", "error", "unknown"]
+    reason_code: str | None
+
+
+class RequestTotals(BaseModel):
     counts: RequestCounts
     total: int
     corrupt_lines: int | None
@@ -144,6 +150,10 @@ class RequestSummary(BaseModel):
     source: SourceInfo
     counts_lower_bound: bool = False
     history_truncated: bool = False
+
+
+class RequestSummary(RequestTotals):
+    trend: list[RequestTrendPoint] | None = None
 
 
 class RuntimeStatusResponse(BaseModel):
@@ -204,6 +214,7 @@ class VerificationSummaryItem(BaseModel):
 
 
 class VerificationList(BaseModel):
+    deployment_required_checks: list[str]
     items: list[VerificationResultDoc]
     invalid: list[InvalidItem]
     source: SourceInfo
@@ -393,7 +404,14 @@ class ReportView(BaseModel):
     verdict_version: Literal["binary-v2", "binary-v3"] | None
 
 
+class DeploymentCandidate(BaseModel):
+    id: str
+    revision: int
+    sha256: str
+
+
 class VerificationDetail(BaseModel):
+    deployment_candidate: DeploymentCandidate | None = None
     item: VerificationResultDoc
     report: ReportView = Field(description="계약(verification-result 0.2)에서 만든 보고서 화면 자료.")
     raw_checks: dict[str, JsonValue] | None = Field(
@@ -406,7 +424,17 @@ class VerificationDetail(BaseModel):
 # --- evidence --------------------------------------------------------------
 
 
+class EvidenceVerificationRequest(BaseModel, extra="forbid"):
+    verification_ref: str = Field(pattern=r"^[0-9a-f]{64}:(0|[1-9][0-9]{0,7})$")
+
+
+class EvidenceVerification(BaseModel):
+    status: Literal["match", "mismatch", "unavailable", "too_large"]
+    checked_at: str
+
+
 class EvidenceEntry(BaseModel):
+    verification_ref: str | None = None
     producer: str
     index_created_at: str
     index_path: str | None
@@ -497,7 +525,7 @@ class Meta(BaseModel):
 
 
 class Overview(BaseModel):
-    requests: RequestSummary | None
+    requests: RequestTotals | None
     requests_error: ErrorBody | None = None
     status: RuntimeStatusResponse | None
     status_error: ErrorBody | None = None

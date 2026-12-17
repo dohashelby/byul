@@ -49,6 +49,29 @@ def _host_path(volume_source, mount, root):
     return posixpath.normpath(posixpath.join(*parts))
 
 
+def mount_inventory(pod, container_name, roots):
+    """Keep hostPath node-wide and PVC namespace-wide, even for mixed roots."""
+    spec = pod["spec"]
+    container = next((c for c in spec["containers"] if c["name"] == container_name), None)
+    if not container:
+        raise ValueError("missing container")
+    volumes = {v["name"]: v for v in spec.get("volumes", [])}
+    kinds = set()
+    for root in roots:
+        mount = _mount_for(container, root)
+        if mount:
+            kinds.add(_source(volumes[mount["name"]])[0])
+    queries = []
+    if "hostPath" in kinds:
+        node = spec["nodeName"]
+        if not isinstance(node, str) or not node or any(c not in "abcdefghijklmnopqrstuvwxyz0123456789.-" for c in node):
+            raise ValueError("invalid node")
+        queries.append(["--all-namespaces", f"--field-selector=spec.nodeName={node}"])
+    if "persistentVolumeClaim" in kinds:
+        queries.append(["--namespace=" + pod["metadata"]["namespace"]])
+    return queries
+
+
 def exclusivity(engine_pod, all_pods, container_name, roots):
     """루트마다 전용 여부. 원 경로·Pod 이름 대신 개수와 종류만 돌려준다."""
     spec = engine_pod['spec']; uid = engine_pod['metadata']['uid']; node = spec.get('nodeName')

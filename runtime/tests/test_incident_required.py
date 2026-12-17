@@ -154,6 +154,6 @@ def test_target_limits_report_configured_grace(tmp_path):
     status = reg.status(policy_target_id=None, backend_kind="vllm", engine_info=None,
                         kubernetes={"stale_grace_s": 35})
     assert any("35초" in text and "503" in text for text in status["limits"])
-    readme = Path(__file__).resolve().parents[1] / "deploy/gpu-lab-split-full/README.md"
+    readme = Path(__file__).resolve().parents[1] / "lab/gpu-lab-split-full/README.md"
     assert "기본 600초" in readme.read_text()
     assert "현재 확인된 경로가 없으면" not in readme.read_text()

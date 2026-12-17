@@ -17,8 +17,8 @@ MOUNTED_BUNDLE_ROOT = Path("/etc/byul/bundles")
 FILENAME = "revocations.json"
 
 
-def check(path: Path, expected: str) -> tuple[str, str | None]:
-    if (os.geteuid(), os.getegid()) != (GATEWAY_ID, GATEWAY_ID):
+def check(path: Path, expected: str, runtime_uid: int = GATEWAY_ID) -> tuple[str, str | None]:
+    if not 0 < runtime_uid < 2**31 or (os.geteuid(), os.getegid()) != (runtime_uid, runtime_uid):
         return "WRONG_GATEWAY_IDENTITY", None
     if not path.is_absolute() or ".." in path.parts or path.name != FILENAME:
         return "INVALID_REVOCATIONS_PATH", None
@@ -26,14 +26,14 @@ def check(path: Path, expected: str) -> tuple[str, str | None]:
         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:
             parent = os.fstat(directory)
-            if (parent.st_uid, parent.st_gid) != (0, GATEWAY_ID) or stat.S_IMODE(parent.st_mode) not in {0o750, 0o2750}:
+            if (parent.st_uid, parent.st_gid) != (0, runtime_uid) or stat.S_IMODE(parent.st_mode) not in {0o750, 0o2750}:
                 return "UNSAFE_BUNDLE_DIRECTORY", None
             flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
             with os.fdopen(os.open(path.name, flags, dir_fd=directory), "rb") as file:
                 info = os.fstat(file.fileno())
                 if (
                     not stat.S_ISREG(info.st_mode)
-                    or (info.st_uid, info.st_gid) != (0, GATEWAY_ID)
+                    or (info.st_uid, info.st_gid) != (0, runtime_uid)
                     or stat.S_IMODE(info.st_mode) != 0o640
                 ):
                     return "UNSAFE_REVOCATIONS_FILE", None
@@ -61,6 +61,7 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--gateway-config", type=Path, help="serve --config path inside the Gateway container")
     parser.add_argument("--expected-host", help="intended node's kernel hostname, required with --bundle-root")
     parser.add_argument("--approved-sha256", required=True, help="hex SHA-256 from the reviewed revocation artifact")
+    parser.add_argument("--runtime-uid", type=int, default=GATEWAY_ID)
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[0-9a-fA-F]{64}", args.approved_sha256):
         parser.error("--approved-sha256 must be a 64-digit hexadecimal digest")
@@ -72,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     view = "host" if args.bundle_root is not None else "gateway"
     if view == "host":
         if hostname == args.expected_host:
-            code, observed = check(args.bundle_root / FILENAME, args.approved_sha256.lower())
+            code, observed = check(args.bundle_root / FILENAME, args.approved_sha256.lower(), args.runtime_uid)
         else:
             code = "WRONG_GATEWAY_HOST"
     else:
@@ -83,7 +84,7 @@ def main(argv: list[str] | None = None) -> int:
         else:
             path = MOUNTED_BUNDLE_ROOT / FILENAME
             if configured == str(path):
-                code, observed = check(path, args.approved_sha256.lower())
+                code, observed = check(path, args.approved_sha256.lower(), args.runtime_uid)
             else:
                 code = "INVALID_REVOCATIONS_PATH"
 

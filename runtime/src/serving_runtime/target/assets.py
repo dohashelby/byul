@@ -17,7 +17,7 @@ import time
 from typing import Any
 
 from serving_runtime.common.file_info import FileInfo, inspect_open_file
-from serving_runtime.policy.policy import DuplicateKeyError, _object_without_duplicates, _reject_json_constant
+from serving_runtime.policy.policy import DuplicateKeyError, object_without_duplicates, reject_json_constant
 
 SCHEMA_VERSION = "runtime-asset-manifest/1.0"
 REPORT_SCHEMA = "runtime-asset-report/1.0"
@@ -72,8 +72,8 @@ def parse_manifest(raw: bytes) -> dict[str, Any]:
     try:
         document = json.loads(
             raw.decode("utf-8"),
-            object_pairs_hook=_object_without_duplicates,
-            parse_constant=_reject_json_constant,
+            object_pairs_hook=object_without_duplicates,
+            parse_constant=reject_json_constant,
         )
     except (UnicodeDecodeError, DuplicateKeyError, json.JSONDecodeError, ValueError, RecursionError) as error:
         raise ValueError(f"asset manifest is not valid strict JSON: {error}") from error
@@ -374,7 +374,7 @@ def read_node_report(
     The Gateway keeps the approved manifest, so it can tell a report for another
     manifest from the right one. The file is an untrusted observation: it must be
     a small owned regular file, fresh by this node's clock, and it may not say
-    "intact" against its own counts. Saying "not intact" is always accepted.
+    "intact" against its own counts. Per-file coverage and counts must match the approved manifest even when a report says "not intact".
     """
 
     now = now or datetime.now(timezone.utc)
@@ -395,7 +395,7 @@ def read_node_report(
             raise _report_error("ASSET_REPORT_UNSAFE", "node report must be a small owned regular file")
         raw = source.read(MAX_REPORT_BYTES + 1)
     try:
-        document = json.loads(raw.decode("utf-8"), object_pairs_hook=_object_without_duplicates, parse_constant=_reject_json_constant)
+        document = json.loads(raw.decode("utf-8"), object_pairs_hook=object_without_duplicates, parse_constant=reject_json_constant)
     except (UnicodeDecodeError, DuplicateKeyError, json.JSONDecodeError, ValueError, RecursionError) as error:
         raise _report_error("ASSET_REPORT_INVALID", "node report is not strict JSON") from error
     report = _valid_report(document)
@@ -408,6 +408,7 @@ def read_node_report(
     if age_s > max_age_s:
         raise _report_error("ASSET_REPORT_STALE", f"node report is {age_s:.0f}s old")
     _require_consistent(report)
+    _require_manifest_items(report, manifest)
     return {
         **report,
         "source": "node_report", "node": document["node"], "transport": document["transport"],
@@ -466,3 +467,25 @@ def _require_consistent(report: dict[str, Any]) -> None:
     )
     if not clean:
         raise _report_error("ASSET_REPORT_INCONSISTENT", "node report says intact but its counts disagree")
+
+
+def _require_manifest_items(report: dict[str, Any], manifest: dict[str, Any]) -> None:
+    """A manifest identifier alone does not prove coverage of approved files."""
+    expected = {entry["path"]: entry for entry in manifest["files"]}
+    seen = set()
+    actual_counts = {name: 0 for name in _COUNT_STATES}
+    for item in report["items"]:
+        if not isinstance(item, dict) or not isinstance(item.get("path"), str):
+            raise _report_error("ASSET_REPORT_INCONSISTENT", "asset item is malformed")
+        path, state = item["path"], item.get("state")
+        if path not in expected or path in seen or not isinstance(state, str) or state not in actual_counts:
+            raise _report_error("ASSET_REPORT_INCONSISTENT", "asset item coverage differs from approval")
+        approved = expected[path]
+        if item.get("expected_sha256") != approved["sha256"]:
+            raise _report_error("ASSET_REPORT_INCONSISTENT", "asset expected digest differs from approval")
+        if state == "match" and (item.get("actual_sha256") != approved["sha256"] or type(item.get("actual_size")) is not int or item.get("actual_size") != approved["size"]):
+            raise _report_error("ASSET_REPORT_INCONSISTENT", "matching asset has conflicting bytes")
+        seen.add(path)
+        actual_counts[state] += 1
+    if seen != set(expected) or report["total"] != len(expected) or report["counts"] != actual_counts:
+        raise _report_error("ASSET_REPORT_INCONSISTENT", "asset items and counts are incomplete")

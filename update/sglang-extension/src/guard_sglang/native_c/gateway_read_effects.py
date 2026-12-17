@@ -93,9 +93,11 @@ def parse_read_effects(raw,prepared,parent,*,env,policy):
                     'context':parent['scope']['context'],'producer_authenticated':False}:raise ValueError('C_READ_EFFECT_HEADER_INVALID')
         elif event=='READ_EFFECT_SOURCE':
             if (source is not None or seq!=1 or type(p) is not dict or set(p)!={'app_sha256','code_sha256','paths','local_events_only','functions_replaced'}
-                    or p['app_sha256']!=sensor.APP_SHA or p['paths']!=c['paths'] or p['local_events_only'] is not True or p['functions_replaced'] is not False):
+                    or p['app_sha256']!=sensor.expected_app_sha(parent['runtime_source']) or p['paths']!=c['paths'] or p['local_events_only'] is not True or p['functions_replaced'] is not False):
                 raise ValueError('C_READ_EFFECT_SOURCE_INVALID')
             labels={'handler','send','refusal'}|{'callback:'+sensor.PATHS[path] for path in c['paths']}
+            if p['app_sha256'] == sensor.APP_SHA:
+                labels.update({'_send_management', '_authorize_get'})
             if type(p['code_sha256']) is not dict or set(p['code_sha256'])!=labels or any(type(v) is not str or re.fullmatch('[0-9a-f]{64}',v) is None for v in p['code_sha256'].values()):
                 raise ValueError('C_READ_EFFECT_SOURCE_INVALID')
             source=p

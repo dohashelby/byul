@@ -27,7 +27,7 @@ AT = datetime.now(timezone.utc)
 
 
 def intent_document(engine="gpu-lab"):
-    return json.loads((ROOT / "runtime/deploy" / engine / "intent.aws-lab.json").read_text())
+    return json.loads((ROOT / "runtime/lab" / engine / "intent.aws-lab.json").read_text())
 
 
 def raw_event(path="/cache/hf/modules/demo.py", *, at=AT):
@@ -213,7 +213,11 @@ def test_inferring_code_open_maps_to_sup_008_and_contract(tmp_path, engine, suff
     assert row["observed_events"] == 1 and row["observation_state"] == "observed"
     assert row["rules"] == ["request_code_selection", "TG-CODE-01", "launch_settings_drift"]
     assert row["sources"] == ["gateway", "tetragon", "target", "revalidation"]
-    assert checks_for_record({"rule_id": "TG-CODE-01"}, "gateway") == ["OBS-01"]
+    # A Tetragon rule alone cannot establish a gateway request.
+    gateway = {"rule_id": "TG-CODE-01"}
+    assert checks_for_record(gateway, "gateway") == []
+    gateway.update(phase="final", request_id="a" * 32)
+    assert checks_for_record(gateway, "gateway") == ["OBS-01"]
 
 
 @pytest.mark.parametrize("basis", ["declared", "test_controller"])

@@ -1,7 +1,7 @@
 {
   "schema": "guard-release-profiles/1",
   "engine": "sglang",
-  "basis": "SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측(2026-12-13 사용자 지시: vLLM에 한 조치를 SGLang에도 적용해 NOT_RUN·ABORTED 0). 이미지는 Docker Hub 레지스트리의 linux/amd64 manifest digest와 image config(Entrypoint·User·Env·SGLANG_BUILD_COMMIT)에서 읽었다. 기동 인자·캐시 환경·/ready probe는 runtime/deploy/gpu-lab-sglang/engine.yaml의 실제 기동 구성과 같다. 설치 파일 고정값·GPU 실측·생산자 등록을 대신하지 않는다.",
+  "basis": "SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측(2026-12-13 사용자 지시: vLLM에 한 조치를 SGLang에도 적용해 NOT_RUN·ABORTED 0). 이미지는 Docker Hub 레지스트리의 linux/amd64 manifest digest와 image config(Entrypoint·User·Env·SGLANG_BUILD_COMMIT)에서 읽었다. 기동 인자·캐시 환경·/ready probe는 runtime/lab/gpu-lab-sglang/engine.yaml의 실제 기동 구성과 같다. 설치 파일 고정값·GPU 실측·생산자 등록을 대신하지 않는다.",
   "profiles": [
     {
       "role": "기준 판본",

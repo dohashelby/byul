@@ -2,8 +2,8 @@
 
 update(격리 검증, 원래 serving-guard), runtime(탐지·차단, 원래 serving-runtime), platform(통합 화면)이 **밖으로 주고받는 데이터**의 형식이다. 각 프로젝트의 내부 구조는 바꾸지 않는다. 경계에서만 이 형식으로 변환한다.
 
-- 상태: **DRAFT**. 세 담당자가 같이 확인하기 전까지 0.x로 둔다. runtime 계획서의 D-03(검증 도구 연동)이 이 문서로 닫힌다.
-- 근거: serving-guard `SPEC.md` §2·§4, serving-runtime `docs/내부_기록형식.md`와 계획서 v1.4 §5.4(파일 교환 계약). 새 개념은 만들지 않았고 두 저장소에 이미 있는 것을 맞췄다.
+- 상태: **DRAFT**. 세 구성요소(Update·Runtime·Platform) 담당자 합의를 거쳐 확정하기 전까지 `0.x`로 유지하며, runtime 설계의 검증 도구 연동(D-03) 기준을 정의한다.
+- 근거: [Update 명세](../update/SPEC.md) §2·§4, [Runtime 내부 기록 형식](../runtime/docs/내부_기록형식.md)와 계획서 v1.4 §5.4(파일 교환 계약). 새 개념은 만들지 않았고 두 저장소에 이미 있는 것을 맞췄다.
 - 확인: `uv run --no-project --with jsonschema python contracts/tools/check_contracts.py`
 
 ## 흐름
@@ -119,22 +119,22 @@ Hubble `DROPPED`는 출발·목적지·정책 귀속과 수신 대조 전에는 
 모의 엔진에서 실제로 돌린 시험(`actual_test`)도 실제 엔진 결과가 아니므로 `EXAMPLE`로 낮춘다.
 비고: runtime 결정(2026-10-26), 근거: `runtime/docs/contracts_대조_2026-10-26.md`.
 
-## 이번 초안에서 보수적으로 정한 것
+## 초기 초안의 설계 제약
 
-- `policy`는 update와 runtime 정책을 한 문서에 담는다. 그래야 시험과 차단이 같은 판본으로 이어진다.
+- `policy`는 BYUL Update와 BYUL Runtime 정책을 한 문서에 담아 시험과 런타임 통제가 같은 판본으로 이어지게 한다.
 - runtime 내부 형식(`runtime-mvp/1.1`, intent 1.1, exec 예외)은 바꾸지 않고, platform이 변환해 bundle에 넣는다.
 - `runtime.enforcement.intent`와 `exec_exceptions`의 내부 검증은 runtime에 맡긴다. 여기서는 원문 객체로만 받는다.
 - `revalidation-request.evaluation_refs`는 runtime이 모르면 빈 배열이다. 시험 선정은 update가 한다.
-- 사건의 `related_checks`는 매핑 규칙이 정해질 때까지 빈 배열이다.
+- 생산자가 직접 선언한 점검은 `related_checks`에 담는다. 플랫폼은 사건 출처·규칙과 전달 결과에 따라 관련 점검을 별도로 추론한다. 사건 수와 점검 판정은 구분한다.
 - 재검증은 자동으로 시험을 돌리지 않는다. 사람이 platform에서 보고 시작한다.
 
 ## 열린 질문
 
 1. **정책 승인 주체:** 플랫폼에서 승인하면 `approval.approved_by`에 세션 계정 ID를 넣고 플랫폼 감사 기록에 그 세션의 역할과 승인 판본을 남긴다. 외부에서 만든 정책 문서를 읽는 계약은 기존 형식을 유지한다.
-2. **사건 → 점검 매핑:** Tetragon 규칙 `SP3-EXEC`를 어느 `check_id`와 잇는지. 매핑표를 누가 관리할지.
+2. **사건 → 점검 매핑:** 선정 목록과 규칙은 [연결표](../platform/api/src/byul_platform/sources/checklist_data.py), 출처·근거 조건은 [연결 로직](../platform/api/src/byul_platform/sources/checklist_links.py)에서 확인한다. 새 규칙은 생산자와 관측 근거를 확인한 뒤 추가한다.
 3. **운영 사건 보존 기간과 저장소:** 사건 규모에 따라 Postgres로 충분한지, OpenSearch가 필요한지.
 4. **환경 `facts`와 runtime 관측의 충돌:** runtime이 관측한 값(예: prefix cache 사용)이 platform 신고와 다를 때 environment를 어떻게 갱신할지. 지금은 runtime이 environment를 고치지 않는다.
-5. **verification-result 생산 위치:** 지금은 platform이 RPT를 읽어 변환한다(`platform/api/.../sources/update.py`). update가 직접 내보낼지는 미정.
+5. **verification-result 생산 위치:** 지금은 platform이 RPT를 읽어 변환한다([보고서 변환 코드](../platform/api/src/byul_platform/sources/update.py)). update가 직접 내보낼지는 미정.
 6. **번들 전달 경로:** 같은 호스트의 관리 디렉터리(§5.4)로 시작한다. LAB 수신 방식은 runtime 결정 기록(`runtime/docs/결정기록_정책묶음_수신.md`) 참조. 원격 전달은 미정.
 7. **보고서 표시 규칙의 소유:** 대표 상태·종합 판정·비공식 사유의 표시 규칙은 update HTML 보고서에서 platform으로 옮겨 왔다. 이 값들을 update가 RPT에 직접 넣을지 정해야 한다.
 
@@ -142,12 +142,12 @@ Hubble `DROPPED`는 출발·목적지·정책 귀속과 수신 대조 전에는 
 
 ### 2026-12-09 · 판정 판본(`verdict_version`)과 PASS 사유 태그
 
-사용자 승인(2026-12-09, update `DECISIONS.md` binary-v3 "추가 답", 제안서 `update/docs/dev-1/contract-proposal-binary-v3.md`)에 따라 [PR #329](https://github.com/dohashelby/byul/pull/329)에서 정리한 보고서 판본 계약이다. `verification-result` 0.2에 선택 필드 최상위 `verdict_version`(`binary-v2`·`binary-v3`)과 `sides.<side>.security_reason_tags`를 더했다. 판본과 DRAFT 상태는 유지하고 기존 문서는 그대로 유효하다.
+[PR #329](https://github.com/dohashelby/byul/pull/329)에서 정리한 보고서 판본 계약이다. `verification-result` 0.2에 선택 필드 최상위 `verdict_version`(`binary-v2`·`binary-v3`)과 `sides.<side>.security_reason_tags`를 추가했다. 판본과 DRAFT 상태는 유지하며 기존 문서는 그대로 유효하다.
 
 - `verdict_version`은 원본 RPT의 guard 판정 판본이다. 없으면 이전 판정 문서다. `security_verdict_version`은 판정 판본과 무관하게 `binary-v1` 그대로다.
-- binary-v3(2026-12-09 update 사용자 결정): 영향도 HIGH 점검에서 위반이 확인된 경우만 보안 FAIL이고, 위반 없음·증거 부족·조건 미충족·판정 기준 부재·미실행·실행 실패와 MEDIUM·LOW 점검의 위반 확인은 모두 PASS다. PASS에도 `security_reason_tags`를 남겨 사유가 없는 PASS와 증거 부족·영향도가 낮은 점검의 위반 확인 등 사유가 있는 PASS를 구분한다. FAIL의 `security_failure_tags`는 `security_reason_tags`와 같고 항상 `CONFIRMED_VIOLATION`을 포함한다.
+- binary-v3(2026-12-09 update 설계 결정): 영향도 HIGH 점검에서 위반이 확인된 경우만 보안 FAIL이고, 위반 없음·증거 부족·조건 미충족·판정 기준 부재·미실행·실행 실패와 MEDIUM·LOW 점검의 위반 확인은 모두 PASS다. PASS에도 `security_reason_tags`를 남겨 사유가 없는 PASS와 증거 부족·영향도가 낮은 점검의 위반 확인 등 사유가 있는 PASS를 구분한다. FAIL의 `security_failure_tags`는 `security_reason_tags`와 같고 항상 `CONFIRMED_VIOLATION`을 포함한다.
 - 판정 판본에 따라 의미가 달라지는 필드: `summary.*.inventory_complete`(binary-v3에서는 거짓이어도 집계 PASS 가능), `sides.<side>.reasons`(binary-v3에서는 사유 있는 PASS의 이유도 담음). 각 스키마 설명에 판본별 의미를 적었다.
-- binary-v3 비교는 판정값만으로 결론을 낸다. 사유 있는 PASS가 낀 비교는 `comparison_reasons`에 `BASELINE_PASS_UNVERIFIED`·`CANDIDATE_PASS_UNVERIFIED`를, 영향도 HIGH 아래 위반 확인 PASS는 `BASELINE_VIOLATION_BELOW_HIGH`·`CANDIDATE_VIOLATION_BELOW_HIGH`를 단다. 사유 있는 PASS → FAIL도 `REGRESSED`다(2026-12-09 사용자 답 (c)).
+- binary-v3 비교는 판정값만으로 결론을 낸다. 사유 있는 PASS가 낀 비교는 `comparison_reasons`에 `BASELINE_PASS_UNVERIFIED`·`CANDIDATE_PASS_UNVERIFIED`를, 영향도 HIGH 아래 위반 확인 PASS는 `BASELINE_VIOLATION_BELOW_HIGH`·`CANDIDATE_VIOLATION_BELOW_HIGH`를 단다. 사유 있는 PASS → FAIL도 `REGRESSED`로 판정한다.
 - binary-v2(2026-12-04): 보안 판정 PASS/FAIL만, `CONFIRMED_VIOLATION`이 없는 FAIL은 PASS 미입증이고 비교는 `NOT_COMPARABLE`(`BASELINE_SECURITY_UNVERIFIED`·`CANDIDATE_SECURITY_UNVERIFIED`)이다. 기능·성능 축과 `functional_comparison`은 null이다.
 - 판본 조건은 스키마의 `if`/`then`이 아니라 `tools/check_contracts.py`가 검사한다: `security_reason_tags`가 있으면 최상위 `verdict_version == "binary-v3"`, binary-v3 `security == "FAIL"`이면 `security_reason_tags == security_failure_tags`이고 `CONFIRMED_VIOLATION`을 포함하며 점검 행 `impact`는 `"HIGH"`다.
 - 플랫폼 변환(`rpt_to_verification_result`)은 원본 RPT의 판본과 비어 있지 않은 쪽별 사유 태그를 계약 필드로 옮기고, 화면은 `ReportEntry.raw_checks` 대신 이 계약 필드에서 읽어 표시한다. Guard는 PR #329부터 기본으로 binary-v3 보고서를 생성한다.
@@ -158,17 +158,17 @@ Hubble `DROPPED`는 출발·목적지·정책 귀속과 수신 대조 전에는 
 
 원본 RPT의 보안 판정 방식이 `binary-v1`이면 선택 필드 `security_verdict_version`으로 전달한다.
 
-### 사용자 요청(2026-11-16) · 쪽별 판정 이유 `sides.<side>.reasons`
+### 2026-11-16 · 쪽별 판정 이유 `sides.<side>.reasons`
 
-보고서에서 FAIL·UNKNOWN의 이유를 보이기 위해 `verification-result` 0.2의 `sides.<side>`에 선택 필드 `reasons`(문자열 배열)를 더했다. 판본과 DRAFT 상태는 유지하고 기존 문서는 그대로 유효하다.
+보고서에서 FAIL·UNKNOWN의 이유를 보이기 위해 `verification-result` 0.2의 `sides.<side>`에 선택 필드 `reasons`(문자열 배열)를 추가했다. 판본과 DRAFT 상태는 유지하며 기존 문서는 그대로 유효하다.
 
 - 값: 그 쪽의 보안·기능·성능 중 FAIL·UNKNOWN 축이 있을 때, 판정(RES)이 남긴 이유 원문(guard RPT `SideResult.reasons`). PASS·NOT_APPLICABLE 축 이름으로 시작하는 이유는 빼고 축 접두어가 없는 이유(실행 중단·정책 맥락)는 남긴다. 없으면 필드를 생략한다.
 - 이유 문장은 팩 규칙표와 수집된 관측값으로 만들어지며 엔진·판본별 원인 문구를 계약이나 화면에 두지 않는다.
-- 따라 할 일: platform은 화면 자료 `ReportSide.reasons`(빈 배열 가능)로 옮겨 점검 상세에 표시한다. runtime은 바꾸지 않는다.
+- 구성요소별 역할: platform은 화면 자료 `ReportSide.reasons`(빈 배열 가능)로 옮겨 점검 상세에 표시한다. runtime은 변경하지 않는다.
 
-### 사용자 승인(2026-11-09) · 엔진 식별·병렬 구성·판본 지원 공백
+### 2026-11-09 · 엔진 식별·병렬 구성·판본 지원 공백
 
-update가 vLLM이나 특정 판본에 묶이지 않고 SGLang(반드시)·TensorRT-LLM(가능하면)으로 확장하도록, 엔진을 식별하는 값과 판본 지원 공백을 계약에 넣었다. 모든 변경은 선택 필드이거나 값을 더하는 것이라 기존 문서는 그대로 유효하다. 각 스키마의 판본(environment·framework-input 0.1, verification-result 0.2)과 DRAFT 상태는 유지한다.
+update가 vLLM이나 특정 판본에 묶이지 않고 SGLang·TensorRT-LLM 등으로 확장할 수 있도록, 엔진을 식별하는 값과 판본 지원 공백을 계약에 추가했다. 모든 변경은 선택 필드이거나 허용 값을 더하는 것이라 기존 문서는 그대로 유효하다. 각 스키마의 판본(environment·framework-input 0.1, verification-result 0.2)과 DRAFT 상태는 유지한다.
 
 - `environment` `target.engine.name`: 소문자 식별자 형식(`^[a-z][a-z0-9_.-]{0,63}$`)을 강제하고 정규 값을 적었다(vllm·sglang·tensorrt-llm, 모의 엔진 mock). 화면 표시 이름은 넣지 않는다.
 - `environment` `target.engine.runtime_kind`: 정해진 목록(`mock`·`vllm`·`sglang`) 대신 같은 소문자 식별자 형식만 검사한다. 엔진이 늘어도 계약을 고치지 않기 위해서다. 형식이 맞아도 runtime 설치가 등록하지 않은 driver면 runtime이 거부한다. 기존 세 값은 그대로 유효하다.
@@ -177,14 +177,14 @@ update가 vLLM이나 특정 판본에 묶이지 않고 SGLang(반드시)·Tensor
 - `verification-result` 점검 행 `gaps`: 값 `ENGINE_VERSION_UNSUPPORTED`(엔진은 지원하지만 그 판본의 관측 고정값·지원표가 없음)를 더하고 enum을 `$defs/gap`으로 옮겼다. `ADAPTER_UNSUPPORTED`(엔진 자체 미지원)와 구분한다.
 - `verification-result` `sides.<side>.gaps`(선택): 한쪽에만 있는 공백. 예: update에서 기준 판본은 지원되고 후보 판본만 미지원.
 - `framework-input` `target.engine`: `environment`의 엔진 식별자와 같은 형식을 강제했다.
-- `environment` `target.model.components`(선택, A 설계 보수와 함께): 모델 snapshot 밖의 독립 공급물 목록이다. 항목마다 role·kind·identity·content SHA와 입력 content SHA 목록을 둔다. update는 중복·미결합 입력·순환 관계를 거부하고, 실제로 이 구성을 실행할 수 있는지는 엔진 provider가 따로 확인한다.
-- 따라 할 일:
-  - update: 환경 문서를 guard ENV로 바꾸는 `update/tools/import_byul_inputs.py`가 guard에 대응 필드가 없는 `runtime_kind`·`frontend`·병렬 크기를 원본에 보존하고 제한 사항으로 표시하도록 고쳤다(그 전에는 `runtime_kind`가 있으면 거부했다). `ENGINE_VERSION_UNSUPPORTED`를 내는 것은 update의 엔진·판본 지원표 작업에서 한다.
-  - update(A 설계 보수 병합): `convert_documents()`의 기본이 `guard-byul-input-import/2`가 되어 `runtime_kind`·`frontend`·병렬 크기·`tokenizer_revision`·`model.components`·정책 유효 기간을 guard ENV·POL에 직접 넣는다. 위의 원본 보존 방식은 `/1` 재생에만 남는다(`update/docs/dev-1/user-decisions-20261109.md` 1-4).
-  - platform: 생성 타입(`npm run gen:types`), 입력 화면 선택지(`runtime_kind` 자유 입력 또는 tensorrt-llm 추가, `frontend`, 병렬 크기), 새 공백 표시 이름, 쪽별 `gaps` 변환은 platform 담당이 맞춘다.
-  - runtime: 바꾸지 않는다. 등록하지 않은 driver(`tensorrt-llm` 등)는 runtime이 지원할 때까지 거부된다.
+- `environment` `target.model.components`(선택): 모델 snapshot 밖의 독립 공급물 목록이다. 항목마다 role·kind·identity·content SHA와 입력 content SHA 목록을 둔다. update는 중복·미결합 입력·순환 관계를 거부하고, 실제로 이 구성을 실행할 수 있는지는 엔진 provider가 따로 확인한다.
+- 구성요소별 처리:
+  - update: 환경 문서를 guard ENV로 바꾸는 `update/tools/import_byul_inputs.py`가 guard에 대응 필드가 없는 `runtime_kind`·`frontend`·병렬 크기를 원본에 보존하고 제한 사항으로 표시하도록 수정했다. `ENGINE_VERSION_UNSUPPORTED` 판정은 update의 엔진·판본 지원표에서 생성한다.
+  - update(`/2` 변환 기준): `convert_documents()`의 기본이 `guard-byul-input-import/2`가 되어 `runtime_kind`·`frontend`·병렬 크기·`tokenizer_revision`·`model.components`·정책 유효 기간을 guard ENV·POL에 직접 넣는다. 위의 원본 보존 방식은 `/1` 재생에만 남는다(`update/docs/dev-1/user-decisions-20261109.md` 1-4).
+  - platform: 생성 타입(`npm run gen:types`), 입력 화면 선택지(`runtime_kind`, `frontend`, 병렬 크기), 새 공백 표시 이름, 쪽별 `gaps` 변환을 맞춘다.
+  - runtime: 변경하지 않는다. 등록하지 않은 driver(`tensorrt-llm` 등)는 runtime이 지원할 때까지 거부된다.
 
-### 사용자 승인(2026-11-08) · Lab 보고서 AWS 사례 ID 허용
+### 2026-11-08 · Lab 보고서 AWS 사례 ID 허용
 
 승인 범위는 Lab 보고서 사례 계약이다. `runtime-lab-report` 0.1과 DRAFT 상태를 유지하며 사례 ID를 kind `L-01`~`L-08` 및 AWS `AWS-01`~`AWS-20`으로 명시했다. 선택 `report.schema`는 `serving-runtime-k8s-lab-report/1.0`·`serving-runtime-aws-lab-report/1.0`을 허용한다. 기존 kind 문서는 schema 필드 없이도 유효하므로 실제 kind 생산자와 하위 호환된다. 종전 정규식이 허용하던 범위 밖 L ID(`L-00`, `L-09`~`L-99`)는 이제 거부한다. 저장된 실행 회차는 현재 통제 상태의 증명이 아니다. 소비자인 platform은 공용 계약을 직접 검증하며 별도 조회용 파생 스키마를 제거했다. update 계약과 나머지 runtime 계약은 변경하지 않았다.
 

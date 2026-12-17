@@ -15,9 +15,15 @@ import os
 from pathlib import Path
 import re
 import stat
-import tempfile
 import time
 
+from serving_runtime.common.kube_context import add_cli_context
+from serving_runtime.common.observation_cli import (
+    add_poll_interval,
+    add_watch_mode,
+    add_watched_policies,
+)
+from serving_runtime.common.atomic_file import AtomicWriteOptions, write_atomic
 from serving_runtime.enforcement.attribution import timestamp
 from serving_runtime.operations.safety import recent, SHA
 from serving_runtime.common.enforce_rules import ENFORCE_METHODS
@@ -63,22 +69,12 @@ def read_object(path, *, trusted_owner_uids=()):
 def atomic_json(path, value):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd, temporary = tempfile.mkstemp(prefix="." + path.name + ".", dir=path.parent)
-    try:
-        with os.fdopen(fd, "wb") as output:
-            os.fchmod(output.fileno(), 0o600)
-            output.write(canonical(value) + b"\n")
-            output.flush()
-            os.fsync(output.fileno())
-        os.replace(temporary, path)
-        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
-    finally:
-        if os.path.exists(temporary):
-            os.unlink(temporary)
+    write_atomic(
+        path,
+        canonical(value) + b"\n",
+        options=AtomicWriteOptions(mkstemp=True, final_mode=0o600, fsync_dir=True,
+                                   directory_flags=os.O_RDONLY | os.O_DIRECTORY),
+    )
 
 
 def human_reviews(path, *, trusted_owner_uids=()):
@@ -366,9 +362,10 @@ class MonitorWindowGenerator:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for flag in ("context", "namespace", "status", "observations", "output"):
+    add_cli_context(parser, namespace=True)
+    for flag in ("status", "observations", "output"):
         parser.add_argument("--" + flag, required=True)
-    parser.add_argument("--policy", action="append", required=True)
+    add_watched_policies(parser)
     parser.add_argument("--reviews", help="Human-authored event verdicts; never generated automatically")
     parser.add_argument("--catalog", help="Review catalog (default: OUTPUT.events.json)")
     parser.add_argument(
@@ -378,8 +375,8 @@ def main():
         default=[],
         help="Additionally trust this input file owner UID (repeatable; no group/other writes)",
     )
-    parser.add_argument("--watch", action="store_true")
-    parser.add_argument("--interval", type=float, default=5)
+    add_watch_mode(parser)
+    add_poll_interval(parser)
     args = parser.parse_args()
     if any(uid < 0 for uid in args.trusted_owner_uid):
         parser.error("trusted owner UIDs must be nonnegative")

@@ -4,10 +4,12 @@ import json
 import os
 import sys
 
+from serving_runtime.common.kube_context import add_cli_context
+
 
 def add_parser(subparsers):
     commands = subparsers
-    bundle_parser = commands.add_parser("bundle", help="LAB 정책 묶음 확인")
+    bundle_parser = commands.add_parser("bundle", help="정책 묶음 검증·생성·적용·고객 배포")
     bundle_commands = bundle_parser.add_subparsers(dest="bundle_command")
     bundle_verify_parser = bundle_commands.add_parser("verify", help="정책 묶음의 구조·파일·유효성을 확인")
     bundle_verify_parser.add_argument("--bundle-dir", required=True, metavar="DIR")
@@ -31,8 +33,8 @@ def _add_apply_arguments(bundle_apply_parser, *, guarded):
     bundle_apply_source.add_argument("--bundle-dir", metavar="DIR")
     bundle_apply_source.add_argument("--existing", metavar="ID", help="루트에 이미 배치된 묶음으로 전환")
     bundle_apply_parser.add_argument("--bundle-root", required=True, metavar="DIR")
-    bundle_apply_parser.add_argument("--context", required=True)
-    bundle_apply_parser.add_argument("--namespace", required=True)
+    add_cli_context(bundle_apply_parser, namespace=True)
+    bundle_apply_parser.add_argument("--gateway-deployment", metavar="NAME")
     bundle_apply_parser.add_argument("--kubeconfig", metavar="FILE", help="모든 kubectl 호출에 명시할 kubeconfig")
     bundle_apply_parser.add_argument(
         "--status-url", required=True, help="Gateway 내부 포트를 담은 로컬 URL; 새 임시 port-forward를 엽니다"
@@ -111,6 +113,7 @@ def _run_apply(args):
             args.namespace,
             args.status_url,
             args.token_env_file,
+            gateway_deployment=args.gateway_deployment,
             kubeconfig=args.kubeconfig,
             dry_run=args.dry_run,
             existing=args.existing,

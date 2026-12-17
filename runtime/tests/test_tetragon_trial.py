@@ -601,7 +601,7 @@ class TrialTests(unittest.TestCase):
                 self.assertEqual(snapshot["verifications"][0]["verification"]["status"], "passed")
                 intent = parse_intent(
                     {
-                        **json.loads((trial_module.ROOT / "deploy/lab/intent.lab-v1.1.json").read_text()),
+                        **json.loads((trial_module.ROOT / "lab/kind/intent.lab-v1.1.json").read_text()),
                         "namespace": trial.namespace,
                     }
                 )

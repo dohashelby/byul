@@ -10,6 +10,7 @@ from pathlib import Path
 import subprocess
 import time
 
+from serving_runtime.common.observation_cli import add_snapshot_output
 from serving_runtime.enforcement.intent import parse_intent
 from serving_runtime.enforcement.tetragon import render_manifests
 from serving_runtime.enforcement.recovery import RecoveryTracker
@@ -97,7 +98,7 @@ def check(output: Path, *, restart_agent=False):
         ready = fixture.kube("wait", "pods", "--all", "--for=condition=Ready", "--timeout=60s", timeout=65)
         if ready.returncode:
             raise RuntimeError("operational fixture pods did not become ready")
-        intent = json.loads((ROOT / "deploy/lab/intent.lab-v1.1.json").read_text())
+        intent = json.loads((ROOT / "lab/kind/intent.lab-v1.1.json").read_text())
         intent["namespace"] = fixture.namespace
         intent["engine"]["labels"] = {"app": "byul-operations-probe"}
         intent["protected_paths"]["secret_paths"] = [PROBE_PATH]
@@ -272,7 +273,7 @@ def check(output: Path, *, restart_agent=False):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--output", type=Path, required=True)
+    add_snapshot_output(parser)
     parser.add_argument("--allow-isolated-kind-check", action="store_true", required=True)
     parser.add_argument("--restart-agent", action="store_true", help="kind 에이전트 1회 교체; 실제 관측 공백 시험")
     args = parser.parse_args()

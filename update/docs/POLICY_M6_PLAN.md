@@ -326,7 +326,7 @@ T12와 T13의 위반 전제는 분리한다. T12에 필요 없는 다른 항목�
 [select](../src/guard/core/select.py) → [build_template/import_evidence](https://github.com/dohashelby/gua/blob/b404a6d847f932edda926c0185572ac315ae7ef1/src/guard/collectors/manual.py#L69)
 → EVD → [judge_evidence](https://github.com/dohashelby/gua/blob/b404a6d847f932edda926c0185572ac315ae7ef1/src/guard/core/judge.py#L76) →
 [DeclaredJudge.judge](https://github.com/dohashelby/gua/blob/b404a6d847f932edda926c0185572ac315ae7ef1/src/guard/judges/declared.py#L27) → RES →
-[build_report](https://github.com/dohashelby/gua/blob/b404a6d847f932edda926c0185572ac315ae7ef1/src/guard/core/report.py#L125) → JSON → [HTML](../src/guard/report/html.py).
+[build_report](https://github.com/dohashelby/gua/blob/b404a6d847f932edda926c0185572ac315ae7ef1/src/guard/core/report.py#L125) → JSON → HTML (당시 경로 `../src/guard/report/html.py`).
 
 | 후보 파일/함수 | 다음 구현에서의 최소 책임 | 보존할 경계·검증 |
 |---|---|---|

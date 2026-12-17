@@ -3,101 +3,32 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import fcntl
-import hashlib
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
-import re
-import ssl
-import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 from urllib.parse import urlencode, urlparse
-from urllib.request import Request, build_opener, HTTPSHandler
+from urllib.request import Request, build_opener
 
+from serving_runtime.common.observation_cli import add_once_mode
+from serving_runtime.common.kube_context import gateway_port, gateway_resource, sensor_container, sensor_daemonset, sensor_namespace, sensor_selector
 from serving_runtime.operations import bundle_tools
-from serving_runtime.operations.bundle_tools import NoRedirect
-from ..enforcement.intent import load_intent, TETRAGON_RULE_MODES
-from ..enforcement.tetragon import comparable_spec
-from serving_runtime.policy.policy_bundle import verify_policy_bundle
-from serving_runtime.observation.tetragon_state import read_tetragon_state
-from .safety import evaluate, is_mode_switch_target, recent
+from serving_runtime.common.platform_client import NoRedirect, PlatformClient
+from ..enforcement.intent import load_intent as load_intent, TETRAGON_RULE_MODES as TETRAGON_RULE_MODES
+from ..enforcement.tetragon import comparable_spec as comparable_spec
+from serving_runtime.policy.policy_bundle import verify_policy_bundle as verify_policy_bundle
+from serving_runtime.observation.tetragon_state import read_tetragon_state as read_tetragon_state
+from .safety import evaluate as evaluate, is_mode_switch_target as is_mode_switch_target, recent as recent
 
-ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$")
-REQUIRED_ROLES = {"gateway_policy", "policy_approvals", "target", "enforcement_intent"}
-
-
-class Rejected(ValueError):
-    def __init__(self, code, observed=None, reason_code=None):
-        super().__init__(code)
-        self.observed = observed
-        self.reason_code = reason_code
-
-
-class RestoreReported(RuntimeError):
-    """Privileged helper reports restoration; local Gateway must still verify it."""
-
-
-def reject(code, observed=None, *, reason_code=None):
-    raise Rejected(code, observed, reason_code)
-
-
-def now():
-    return datetime.now(timezone.utc).isoformat()
-
-
-class PlatformClient:
-    def __init__(self, url: str, token_file: str, ca_file: str | None = None):
-        parsed = urlparse(url)
-        if (
-            parsed.scheme not in {"https", "http"}
-            or not parsed.hostname
-            or parsed.username
-            or parsed.password
-            or parsed.query
-            or parsed.fragment
-            or parsed.path not in {"", "/"}
-            or (parsed.scheme == "http" and parsed.hostname not in {"127.0.0.1", "localhost", "::1"})
-        ):
-            raise ValueError("platform URL requires HTTPS (HTTP only for loopback)")
-        path = Path(token_file)
-        info = path.stat()
-        if (
-            path.is_symlink()
-            or not stat.S_ISREG(info.st_mode)
-            or info.st_mode & 0o077
-            or info.st_uid not in {0, os.getuid()}
-        ):
-            raise ValueError("agent token file requires private permissions and trusted ownership")
-        self._token = path.read_text().strip()
-        if not self._token or "\n" in self._token or "\r" in self._token:
-            raise ValueError("invalid agent token file")
-        self.base = url.rstrip("/") + "/api/runtime/operations"
-        # cafile replaces the default trust store; never disable verification.
-        if ca_file is not None and not ca_file:
-            raise ValueError("CA file must not be empty")
-        context = ssl.create_default_context(cafile=ca_file)
-        self.opener = build_opener(NoRedirect(), HTTPSHandler(context=context))
-
-    def request(self, path="", body=None, *, binary=False):
-        req = Request(
-            self.base + path,
-            data=None if body is None else json.dumps(body).encode(),
-            headers={"Authorization": "Bearer " + self._token, "Content-Type": "application/json"},
-        )
-        with self.opener.open(req, timeout=30) as response:
-            raw = response.read(16 * 1024 * 1024 + 1)
-        if len(raw) > 16 * 1024 * 1024:
-            reject("VALIDATION_FAILED")
-        return raw if binary else json.loads(raw)
+from .operation_errors import ID, REQUIRED_ROLES as REQUIRED_ROLES, Rejected, RestoreReported, reject, now
+from .bundle_validation import ALLOW_SELF_APPROVAL, BundleValidation, owned_sensor
 
 
 @dataclass(frozen=True)
@@ -119,6 +50,7 @@ class Config:
     lab_self_approval: bool = False
     deployment_guard: str | None = None
     deployment_token_env_file: str | None = None
+    sensor_namespace: str = field(default_factory=sensor_namespace)
 
 
 @contextmanager
@@ -131,9 +63,12 @@ def locked(path):
         yield
 
 
-class Agent:
+class Agent(BundleValidation):
     def __init__(self, client, config: Config):
+        if config.lab_self_approval and not ALLOW_SELF_APPROVAL:
+            raise ValueError("LAB self-approval is unavailable in customer builds")
         self.client, self.config = client, config
+        sensor_namespace(config.sensor_namespace)
         self.monitor_seconds = config.monitor_seconds
         self.target_ref = None
         if not ID.fullmatch(config.server) or config.monitor_seconds < 0:
@@ -175,339 +110,6 @@ class Agent:
             command = [command[0], "--kubeconfig", self.config.kubeconfig, *command[1:]]
         return subprocess.run(command, capture_output=True, text=True, timeout=timeout, check=False)
 
-    def current(self):
-        cfg = self.config
-        root = Path(cfg.bundle_root)
-        current = root / "current"
-        try:
-            if not current.is_symlink() or not ID.fullmatch(os.readlink(current)):
-                reject("VALIDATION_FAILED", reason_code="CURRENT_LINK_INVALID")
-            destination = root / os.readlink(current)
-            if destination.is_symlink() or not destination.is_dir():
-                reject("VALIDATION_FAILED", reason_code="CURRENT_LINK_INVALID")
-        except OSError:
-            reject("VALIDATION_FAILED", reason_code="CURRENT_LINK_INVALID")
-        bundle = self.verified_bundle(destination)
-        self.check_target(bundle)
-        paths = bundle.role_paths()
-        try:
-            intent = load_intent(paths["enforcement_intent"])
-        except (OSError, ValueError):
-            reject("VALIDATION_FAILED", reason_code="BUNDLE_INVALID")
-        token = bundle_tools._token(cfg.token_env_file)
-        try:
-            state = bundle_tools._gateway_status(
-                cfg.context, cfg.namespace, cfg.kubeconfig, 8080, token, status_url=cfg.status_url
-            )
-        except bundle_tools.StatusUnavailable:
-            reject("VALIDATION_FAILED", reason_code="STATUS_UNREACHABLE")
-        policy = state.get("policy")
-        active_bundle = state.get("policy_bundle")
-        if (
-            not isinstance(policy, dict)
-            or not isinstance(active_bundle, dict)
-            or not isinstance(policy.get("approval"), dict)
-        ):
-            reject("VALIDATION_FAILED", reason_code="STATUS_MISMATCH")
-        if (
-            active_bundle.get("bundle_id") != bundle.bundle_id
-            or active_bundle.get("sha256") != bundle.sha256
-            or policy["approval"].get("state") != "verified"
-            or policy.get("gateway_active") is not True
-        ):
-            reject("STATE_CHANGED", reason_code="STATUS_MISMATCH")
-        self.target_ref = bundle.target_ref
-        return {
-            "bundle_id": bundle.bundle_id,
-            "approval": "verified",
-            "policy_id": None,
-            "mode": None,
-            "spec_sha256": None,
-        }, intent
-
-    def verified_bundle(self, directory):
-        try:
-            path = Path(directory)
-            if path.is_symlink() or not path.is_dir():
-                reject("VALIDATION_FAILED", reason_code="BUNDLE_INVALID")
-            bundle = verify_policy_bundle(path)
-            bundle.require_product_gateway_profile()
-            if bundle.bundle_id != path.name:
-                reject("VALIDATION_FAILED", reason_code="BUNDLE_INVALID")
-        except Rejected:
-            raise
-        except (OSError, ValueError):
-            reject("VALIDATION_FAILED", reason_code="BUNDLE_INVALID")
-        if REQUIRED_ROLES - bundle.role_paths().keys():
-            reject("VALIDATION_FAILED", reason_code="BUNDLE_ROLES_MISSING")
-        return bundle
-
-    def check_target(self, bundle):
-        if REQUIRED_ROLES - bundle.role_paths().keys():
-            reject("VALIDATION_FAILED", reason_code="BUNDLE_ROLES_MISSING")
-        try:
-            target = json.loads(Path(bundle.role_paths()["target"]).read_text())
-            kube = target.get("kubernetes")
-            if not isinstance(kube, dict):
-                reject("VALIDATION_FAILED", reason_code="BUNDLE_INVALID")
-        except (OSError, ValueError):
-            reject("VALIDATION_FAILED", reason_code="BUNDLE_INVALID")
-        if (
-            kube.get("context") != self.config.context
-            or kube.get("namespace") != self.config.namespace
-            or (self.target_ref is not None and bundle.target_ref != self.target_ref)
-        ):
-            reject("TARGET_MISMATCH")
-
-    def snapshot(self):
-        if not self.config.state_file:
-            return {}
-        path = Path(self.config.state_file)
-        try:
-            info = path.stat()
-            if (
-                path.is_symlink()
-                or not stat.S_ISREG(info.st_mode)
-                or info.st_mode & 0o022
-                or info.st_uid not in {0, os.getuid()}
-            ):
-                return {}
-        except OSError:
-            return {}
-        return read_tetragon_state(path, context=self.config.context)
-
-    def review(self):
-        try:
-            if not self.config.review_file:
-                return {}
-            path = Path(self.config.review_file)
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-            with os.fdopen(fd, "rb") as source:
-                info = os.fstat(source.fileno())
-                if (
-                    not stat.S_ISREG(info.st_mode)
-                    or stat.S_IMODE(info.st_mode) != 0o600
-                    or info.st_uid not in {0, os.getuid()}
-                    or info.st_size > 2 * 1024 * 1024
-                ):
-                    return {}
-                raw = source.read(2 * 1024 * 1024 + 1)
-                if len(raw) > 2 * 1024 * 1024:
-                    return {}
-            value = json.loads(raw)
-            value["file_sha256"] = hashlib.sha256(raw).hexdigest()
-            return value
-        except (OSError, ValueError, TypeError):
-            return {}
-
-    def readiness(self, current, intent):
-        snapshot = self.snapshot()
-        rows = []
-        review = self.review()
-        for name in sorted(
-            {p["name"] for p in snapshot.get("policies", []) if p.get("namespace") == self.config.namespace}
-        ):
-            policies = [
-                p
-                for p in snapshot.get("policies", [])
-                if p.get("name") == name and p.get("namespace") == self.config.namespace
-            ]
-            if not all(is_mode_switch_target(p) for p in policies):
-                continue
-            ready = evaluate(snapshot, name, intent, review, self.monitor_seconds)
-            if ready["expected"] and all(ready["expected"].values()):
-                if len({p.get("node") for p in snapshot.get("policies", []) if p.get("name") == name}) != 1:
-                    ready["checks"]["policy"] = False
-                ready["expected"] = {**current, **ready["expected"]}
-                rows.append(ready)
-        return rows
-
-    def mode_state(self, name, current):
-        tool = self.tool("tetragon_mode")
-        policy = tool._read_policy(self.run, self.config.context, "kube-system", name, self.config.namespace)
-        if not policy:
-            reject("STATE_CHANGED")
-        result = self.run(
-            [
-                "kubectl",
-                "--context",
-                self.config.context,
-                "-n",
-                self.config.namespace,
-                "get",
-                "tracingpolicynamespaced",
-                name,
-                "-o",
-                "json",
-            ]
-        )
-        if result.returncode:
-            reject("STATE_CHANGED")
-        spec = comparable_spec(json.loads(result.stdout)["spec"])
-        spec_hash = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-        return {**current, "policy_id": policy["id"], "mode": policy["mode"], "spec_sha256": spec_hash}
-
-    def live_safety(self, name):
-        snapshot = self.snapshot()
-        # The existing set-mode helper executes on one Tetragon daemon. Until
-        # per-node set-mode exists, require exactly one node and one ready pod.
-        result = self.run(
-            [
-                "kubectl",
-                "--context",
-                self.config.context,
-                "-n",
-                "kube-system",
-                "get",
-                "pods",
-                "-l",
-                "app.kubernetes.io/name=tetragon",
-                "-o",
-                "json",
-            ]
-        )
-        pods = json.loads(result.stdout).get("items", []) if not result.returncode else []
-        if len(pods) != 1:
-            reject("SAFETY_REJECTED")
-        pod = pods[0]
-        node = pod.get("spec", {}).get("nodeName")
-        if not any(
-            s.get("name") == "tetragon" and s.get("ready") is True
-            for s in pod.get("status", {}).get("containerStatuses", [])
-        ):
-            reject("SAFETY_REJECTED")
-
-        def read(*args):
-            value = self.run(
-                [
-                    "kubectl",
-                    "--context",
-                    self.config.context,
-                    "-n",
-                    "kube-system",
-                    "exec",
-                    pod["metadata"]["name"],
-                    "-c",
-                    "tetragon",
-                    "--",
-                    *args,
-                ]
-            )
-            return value.stdout if value.returncode == 0 else None
-
-        kernel = (read("uname", "-r") or "").strip()
-        classifier = self.tool("tetragon_capability")
-        cap = classifier.classify_capabilities(
-            kernel=kernel,
-            config=read("cat", f"/boot/config-{kernel}") or read("zcat", "/proc/config.gz"),
-            lsm=read("cat", "/sys/kernel/security/lsm"),
-            injection_list=read("cat", "/sys/kernel/debug/error_injection/list"),
-            probe=read("tetra", "probe"),
-        )
-        cap["node"] = node
-        snapshot["capabilities"] = [cap]
-        if any(p.get("node") != node for p in snapshot.get("policies", []) if p.get("name") == name):
-            reject("SAFETY_REJECTED")
-        return snapshot
-
-    def validate(self, op, before, intent):
-        if op.get("server") != self.config.server:
-            reject("TARGET_MISMATCH")
-        kind, payload = op.get("kind"), op.get("payload", {})
-        if kind not in {"bundle.apply", "bundle.switch", "tetragon.mode", "enforcement.apply"}:
-            reject("VALIDATION_FAILED")
-        if op.get("state") != "claimed" or not recent(op.get("created_at"), 86400):
-            reject("VALIDATION_FAILED")
-        try:
-            lease_until = datetime.fromisoformat(op["lease_until"])
-            expired = lease_until <= datetime.now(timezone.utc)
-        except (KeyError, ValueError, TypeError):
-            reject("VALIDATION_FAILED")
-        if expired:
-            reject("LEASE_EXPIRED")
-        if kind == "tetragon.mode" and payload.get("mode") == "enforce":
-            reject("SAFETY_REJECTED", reason_code="TETRAGON_OBSERVATION_ONLY")
-        needs = kind in {"bundle.apply", "enforcement.apply"}
-        if op.get("approval_required") is not needs:
-            reject("APPROVAL_REQUIRED")
-        if needs:
-            approvals = op.get("approvals", [])
-            approved = any(
-                (a.get("role") == "approver" and a.get("token_id") != op.get("requested_by"))
-                or (
-                    kind != "enforcement.apply"
-                    and self.config.lab_self_approval
-                    and op.get("lab_self_approval") is True
-                    and a.get("self_approval") is True
-                    and a.get("token_id") == op.get("requested_by")
-                    and a.get("role") in {"runtime_operator", "approver"}
-                )
-                for a in approvals
-            )
-            if not approved:
-                reject("APPROVAL_REQUIRED")
-        if op.get("requested_role") != "runtime_operator":
-            reject("APPROVAL_REQUIRED")
-        if kind == "enforcement.apply":
-            if (
-                payload.get("components") not in [["tetragon"], ["tetragon", "cilium"]]
-                or type(payload.get("cilium_apply", False)) is not bool
-                or (payload.get("cilium_apply") and "cilium" not in payload["components"])
-            ):
-                reject("VALIDATION_FAILED")
-            bundle = self.verified_bundle(Path(self.config.bundle_root) / before["bundle_id"])
-            self.check_target(bundle)
-            if payload.get("bundle_id") != before["bundle_id"] or payload.get("bundle_sha256") != bundle.sha256:
-                reject("STATE_CHANGED")
-        if kind == "tetragon.mode":
-            name, mode = payload.get("policy_name"), payload.get("mode")
-            if not isinstance(name, str) or not ID.fullmatch(name) or mode != "monitor":
-                reject("VALIDATION_FAILED")
-            # Safety-direction monitor remains available for a known allowed rule.
-            rule = name.removeprefix("runtime-").upper()
-            if (
-                rule not in TETRAGON_RULE_MODES
-                or mode not in intent.allowed_modes(rule)
-                or name != "runtime-" + rule.lower()
-            ):
-                reject("SAFETY_REJECTED")
-            before = self.mode_state(name, before)
-        expected = {k: v for k, v in op.get("expected", {}).items() if v is not None}
-        if not expected or any(before.get(k) != v for k, v in expected.items()):
-            reject("STATE_CHANGED", before)
-        return before
-
-    def unpack(self, raw, payload, directory):
-        if hashlib.sha256(raw).hexdigest() != payload.get("archive_sha256"):
-            reject("HASH_MISMATCH")
-        bundle_id = payload.get("bundle_id", "")
-        if not ID.fullmatch(bundle_id):
-            reject("VALIDATION_FAILED")
-        destination = Path(directory) / bundle_id
-        destination.mkdir()
-        allowed = {"bundle.json", "runtime-policy.json", "policy-approvals.json", "intent.json", "target.json"}
-        seen = set()
-        with tarfile.open(fileobj=io.BytesIO(raw), mode="r:gz") as archive:
-            for item in archive.getmembers():
-                name = Path(item.name).name
-                if (
-                    not item.isfile()
-                    or item.name != f"{bundle_id}/{name}"
-                    or name not in allowed
-                    or name in seen
-                    or item.size > 2 * 1024 * 1024
-                ):
-                    reject("VALIDATION_FAILED")
-                seen.add(name)
-                (destination / name).write_bytes(archive.extractfile(item).read())
-        if seen != allowed:
-            reject("VALIDATION_FAILED")
-        bundle = self.verified_bundle(destination)
-        if bundle.sha256 != payload.get("bundle_sha256") or bundle.bundle_id != bundle_id:
-            reject("HASH_MISMATCH")
-        self.check_target(bundle)
-        return destination
-
     def execute_bundle(self, source, existing, expected_current, *, dry_run=False):
         cfg = self.config
         deployment_tokens = cfg.deployment_token_env_file or cfg.token_env_file
@@ -530,8 +132,10 @@ class Agent:
                 "--namespace",
                 cfg.namespace,
                 "--status-url",
-                cfg.status_url or "http://127.0.0.1:8080",
+                cfg.status_url or f"http://127.0.0.1:{gateway_port()}",
             ]
+            if "BYUL_GATEWAY_DEPLOYMENT" in os.environ:
+                command += ["--gateway-deployment", gateway_resource().removeprefix("deployment/")]
             command += ["--existing", existing] if existing else ["--bundle-dir", str(source)]
             if cfg.kubeconfig:
                 command += ["--kubeconfig", cfg.kubeconfig]
@@ -563,7 +167,7 @@ class Agent:
             cfg.bundle_root,
             cfg.context,
             cfg.namespace,
-            cfg.status_url or "http://127.0.0.1:8080",
+            cfg.status_url or f"http://127.0.0.1:{gateway_port()}",
             deployment_tokens,
             kubeconfig=cfg.kubeconfig,
             existing=existing,
@@ -578,7 +182,7 @@ class Agent:
 
     def sync_modes(self, names, deadline=None):
         """Read each daemon once per round, including pending or unavailable daemons."""
-        base = ["kubectl", "--context", self.config.context, "-n", "kube-system"]
+        base = ["kubectl", "--context", self.config.context, "-n", self.config.sensor_namespace]
 
         def query(args):
             try:
@@ -593,11 +197,15 @@ class Agent:
             except subprocess.TimeoutExpired:
                 return None
 
-        daemonset = query(["get", "daemonset", "tetragon", "-o", "json"])
-        pods = query(["get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json"])
+        sensor, container = sensor_daemonset(), sensor_container()
+        selector = sensor_selector()
+        daemonset = query(["get", "daemonset", sensor, "-o", "json"])
+        pods = query(["get", "pods", "-l", selector, "-o", "json"])
         if daemonset is None or pods is None:
             return {name: (None, []) for name in names}
-        status = json.loads(daemonset).get("status", {})
+        controller = json.loads(daemonset)
+        status = controller.get("status", {})
+        uid = controller.get("metadata", {}).get("uid")
         items = json.loads(pods).get("items", [])
         desired = status.get("desiredNumberScheduled", 0)
         complete = bool(desired and len(items) == desired and status.get("numberReady") == desired)
@@ -609,12 +217,13 @@ class Agent:
             node = pod.get("spec", {}).get("nodeName")
             ready = (
                 node and node not in nodes and not meta.get("deletionTimestamp")
-                and any(c.get("name") == "tetragon" and c.get("ready") is True
+                and owned_sensor(meta, sensor, uid)
+                and any(c.get("name") == container and c.get("ready") is True
                         for c in pod.get("status", {}).get("containerStatuses", []))
             )
             nodes.add(node)
             complete = complete and bool(ready)
-            output = query(["exec", meta["name"], "-c", "tetragon", "--", "tetra", "tracingpolicy", "list"]) if ready else None
+            output = query(["exec", meta["name"], "-c", container, "--", "tetra", "tracingpolicy", "list"]) if ready else None
             observed_at = datetime.now(timezone.utc).isoformat()
             for name in names:
                 row = tool.parse_policy_row(output, name, self.config.namespace) if output is not None else None
@@ -657,7 +266,7 @@ class Agent:
         connection = (
             nullcontext(cfg.status_url)
             if cfg.status_url
-            else bundle_tools._port_forward(cfg.context, cfg.namespace, cfg.kubeconfig, 8080)
+            else bundle_tools._port_forward(cfg.context, cfg.namespace, cfg.kubeconfig, gateway_port())
         )
         with connection as url:
             headers = {"Content-Type": "application/json"}
@@ -811,6 +420,7 @@ class Agent:
                             "monitor",
                             run=self.run,
                             observation_only=True,
+                            tetragon_namespace=self.config.sensor_namespace,
                             history_path=self.config.history_file,
                         )
                         report["steps"].append({"stage": "set-mode", "state": "passed" if result["ok"] else "failed"})
@@ -926,6 +536,7 @@ def add_arguments(parser):
         parser.add_argument("--" + flag, required=True)
     for flag in ("kubeconfig", "token-env-file", "state-file", "review-file", "history-file", "ca-file"):
         parser.add_argument("--" + flag)
+    parser.add_argument("--sensor-namespace", default=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"))
     parser.add_argument("--tools-dir", default=Config.tools_dir)
     parser.add_argument("--deployment-guard", help="묶음 적용·전환용 현재 외부 승인·필수 UPDATE 근거 설정")
     parser.add_argument("--deployment-token-env-file", help="묶음 검증 배포용 조회·추론 토큰 파일")
@@ -940,8 +551,11 @@ def add_arguments(parser):
     group.add_argument("--dry-run", action="store_true", help="기본값: 실행 없이 검증 결과 보고")
     group.add_argument("--execute", action="store_true", help="검증 후 실제 서버 변경")
     parser.add_argument("--sudo-bundle-apply", action="store_true")
-    parser.add_argument("--lab-self-approval", action="store_true")
-    parser.add_argument("--once", action="store_true")
+    if ALLOW_SELF_APPROVAL:
+        parser.add_argument("--lab-self-approval", action="store_true")
+    else:
+        parser.set_defaults(lab_self_approval=False)
+    add_once_mode(parser)
 
 
 def main(args):

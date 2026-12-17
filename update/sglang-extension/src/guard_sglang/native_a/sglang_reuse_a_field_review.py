@@ -12,7 +12,7 @@ from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
 from .sglang_reuse_a_send_wait import _hash
 
-GATEWAY_CATALOG_SHA256 = '4d39609f6cc758c33052cd7df15c25a8384f688d6c8ed49cd13313743b40bfe0'
+GATEWAY_CATALOG_SHA256 = 'd963ee0359ebf127eb4187b3de89c2ffe057108195d46cabc5cf0abd78f4b8a8'
 
 
 def gateway_source_candidates(*,gateway_image=None,version=None):
@@ -24,7 +24,7 @@ def gateway_source_candidates(*,gateway_image=None,version=None):
         raise ValueError('SGLANG_FIELD_GATEWAY_IMAGE_SELECTION_INVALID')
     from pathlib import Path
     from guard.adapters.vllm_file_read_sensor import dependency
-    raw = dependency(Path(__file__).parent/'assets'/'sglang_reuse_a_strict_gateway_sources.json',
+    raw = dependency(Path(__file__).parent/'assets'/'sglang_reuse_a_checkout_gateway_sources.json',
                      GATEWAY_CATALOG_SHA256)
     return strict_json(raw, limit=65536)
 
@@ -129,6 +129,14 @@ def _parse(raw):
     return rows
 
 
+# Historical journals only. These exact catalogs predate the token_id_input
+# rule. Never change the source preflight or authorize a new target from them.
+_PRE_TOKEN_RULE_CATALOGS = frozenset({
+    '4d39609f6cc758c33052cd7df15c25a8384f688d6c8ed49cd13313743b40bfe0',  # prior LF catalog
+    '4bed887c1165e3bf2450da48d71ffc5fb9e3d3758b60ab5d97abebc50528d0de',  # fb20705b image
+})
+
+
 def review_field_case(plan, case_id, raw, *, expected, capture=None, target_identity=None):
     """Re-read one exact own request; no absence-from-an-empty-log inference.
 
@@ -208,11 +216,18 @@ def review_field_case(plan, case_id, raw, *, expected, capture=None, target_iden
         root = plan.fields[index].split('.')[0]
         reason = 'CODE_SELECTION_FIELD' if plan.check_id == 'SUP-08' else 'UNSUPPORTED_FIELD'
         message = plan.fields[index] if plan.check_id == 'SUP-08' else 'unsupported field(s): '+root
-        rule = 'request_code_selection' if plan.check_id == 'SUP-08' else None
+        # The Gateway rejects unsupported roots before inspecting nested values.
+        # A blocked container such as kv_transfer_params proves no token-specific rule.
+        if plan.check_id == 'SUP-08':
+            rule = 'request_code_selection'
+        elif root in {'input_ids', 'prompt_token_ids'} and capture.gateway_source_sha256 not in _PRE_TOKEN_RULE_CATALOGS:
+            rule = 'token_id_input'
+        else:
+            rule = None
         valid = (len(rows) == 1 and final.get('phase') == 'final'
             and decision.get('result') == 'INVALID' and decision.get('source') == 'gateway'
             and decision.get('reason_code') == reason
-            and decision.get('rule_id') == rule
+            and 'rule_id' in decision and decision['rule_id'] == rule
             and decision.get('message') == message
             and type(decision.get('http_status')) is int
             and str(decision['http_status']) in plan.rejection_codes

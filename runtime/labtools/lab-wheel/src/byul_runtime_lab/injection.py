@@ -81,6 +81,10 @@ def maybe_run_lab_17_3_injection(
     """Trigger harmless id + disallowed connect ONLY when BYUL_AUDIT_LAB_INJECT=1 and marker matches."""
     if not is_lab_inject_enabled(environ):
         return None
+    from .customer_file import maybe_read_customer_file
+    customer = maybe_read_customer_file(payload, environ=environ)
+    if customer is not None:
+        return customer
     if not _payload_contains_marker(payload):
         return None
     exec_error = (run_cmd or _default_run_id)(["id"])

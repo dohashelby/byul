@@ -3,14 +3,17 @@
 import socket
 import threading
 import time
-from typing import Any
+from typing import Any, Callable
 
 
 class DeadlineWatchdog:
     """Interrupt a backend connection at an absolute request deadline."""
 
-    def __init__(self, connection: Any, deadline_at: float) -> None:
+    def __init__(
+        self, connection: Any, deadline_at: float, *, connect_slots: threading.BoundedSemaphore | None = None
+    ) -> None:
         self.connection = connection
+        self._connect_slots = connect_slots
         self.deadline_at = deadline_at
         self.response: Any = None
         self._sockets: list[Any] = []
@@ -20,8 +23,18 @@ class DeadlineWatchdog:
         self._timer = threading.Timer(max(0, deadline_at - time.monotonic()), self._interrupt)
         self._timer.daemon = True
 
-    def start(self) -> None:
+    def start(self, still_allowed: Callable[[], bool] | None = None) -> None:
+        if still_allowed is not None:
+            # Use the existing deadline thread even during a blocked header or body read.
+            self._timer = threading.Timer(0, self._watch_access, args=(still_allowed,))
+            self._timer.daemon = True
         self._timer.start()
+
+    def _watch_access(self, still_allowed: Callable[[], bool]) -> None:
+        while not self._timer.finished.wait(min(0.1, max(0, self.deadline_at - time.monotonic()))):
+            if self.expired() or not still_allowed():
+                self._interrupt()
+                return
 
     def connect(self) -> None:
         """Bound DNS and TCP setup, when the connection exposes connect()."""
@@ -29,6 +42,15 @@ class DeadlineWatchdog:
         connect = getattr(self.connection, "connect", None)
         if connect is None:
             return
+        slots = self._connect_slots
+        if slots is not None and not slots.acquire(timeout=max(0.0, self.deadline_at - time.monotonic())):
+            self._interrupt()
+            raise TimeoutError("backend connection capacity unavailable before request deadline")
+        if self.expired():
+            if slots is not None:
+                slots.release()
+            self._interrupt()
+            raise TimeoutError("backend connection deadline exceeded")
         done = threading.Event()
         errors: list[BaseException] = []
 
@@ -38,15 +60,24 @@ class DeadlineWatchdog:
             except BaseException as error:
                 errors.append(error)
             finally:
-                if self.expired():
-                    try:
-                        self.connection.close()
-                    except OSError:
-                        pass
-                done.set()
+                try:
+                    if self.expired():
+                        try:
+                            self.connection.close()
+                        except OSError:
+                            pass
+                finally:
+                    if slots is not None:
+                        slots.release()
+                    done.set()
 
         worker = threading.Thread(target=establish, daemon=True)
-        worker.start()
+        try:
+            worker.start()
+        except BaseException:
+            if slots is not None:
+                slots.release()
+            raise
         if not done.wait(max(0, self.deadline_at - time.monotonic())):
             self._interrupt()
             raise TimeoutError("backend connection deadline exceeded")

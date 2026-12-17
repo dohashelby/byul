@@ -1,10 +1,14 @@
 """Local HTTP checks for the five BYUL runtime failure classes."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import errno
 import json
 import os
+import signal
+import subprocess
+import sys
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -241,10 +245,10 @@ def test_journal_disk_full_denies_new_request_then_recovers(lab, monkeypatch):
     journal = apps[-1]._records.store
     real_open = journal._open
 
-    def disk_full(flags, *, create=False):
+    def disk_full(flags, **options):
         if flags & os.O_APPEND:
             raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
-        return real_open(flags, create=create)
+        return real_open(flags, **options)
 
     with monkeypatch.context() as disk:
         disk.setattr(journal, "_open", disk_full)
@@ -260,3 +264,146 @@ def test_journal_disk_full_denies_new_request_then_recovers(lab, monkeypatch):
     assert infer(base)[0] == 200
     assert len(engine.receipts) == 1
     assert http(base, "/api/status")[2]["record_store"]["state"] == "ok"
+
+
+@pytest.mark.parametrize(("stream", "phase"), [(False, "final"), (True, "response_started"), (True, "final")])
+def test_transient_request_journal_write_is_retried_once(lab, monkeypatch, stream, phase):
+    _, _, start, apps = lab
+    base = start()
+    records = apps[-1]._records
+    journal = records.store
+    write_batch = journal._write_batch
+    fsync = os.fsync
+    fault_seen = False
+
+    def write_with_fault(output, rows):
+        nonlocal fault_seen
+        record = json.loads(rows[0])
+        if record["phase"] != phase or fault_seen:
+            return write_batch(output, rows)
+        fault_seen = True
+        failed_fd = output.fileno()
+
+        def fail_first_sync(fd):
+            nonlocal failed_fd
+            if fd == failed_fd:
+                failed_fd = None
+                raise OSError(errno.EIO, "injected journal sync failure")
+            return fsync(fd)
+
+        with monkeypatch.context() as fault:
+            fault.setattr(os, "fsync", fail_first_sync)
+            write_batch(output, rows)
+
+    monkeypatch.setattr(journal, "_write_batch", write_with_fault)
+    status, rid, _ = request_output(base, stream)
+    assert status == 200
+    wait_for(lambda: records.status()["last_error_at"])
+    wait_for(lambda: records.status()["ok"])
+    rows, corrupt = journal.read_all()
+    assert not corrupt
+    assert [row["phase"] for row in rows if row["request_id"] == rid] == (
+        ["started", "response_started", "final"] if stream else ["started", "final"]
+    )
+    assert fault_seen
+    assert records.status()["current_session_unresolved_phases"] == {}
+
+
+def request_output(base, stream):
+    request = Request(
+        base + "/v1/chat/completions",
+        data=request_body(stream=stream),
+        headers={"Content-Type": "application/json"},
+    )
+    with urlopen(request, timeout=3) as response:
+        return response.status, response.headers["X-Request-ID"], response.read()
+
+
+def test_recovered_storage_still_reports_unresolved_completion(lab, monkeypatch):
+    _, _, start, apps = lab
+    base = start()
+    records = apps[-1]._records
+    append = records.store.append
+
+    def fail_final(record):
+        if record["phase"] == "final":
+            raise OSError(errno.ENOSPC, "injected full journal")
+        append(record)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(records.store, "append", fail_final)
+        status, rid, _ = request_output(base, False)
+        assert status == 200
+        wait_for(lambda: records.status()["current_session_unresolved_phases"] == {"final": 1})
+
+    assert request_output(base, False)[0] == 200
+    wait_for(lambda: records.status()["ok"])
+    _, _, status = http(base, "/api/status")
+    assert status["record_store"]["current_session_unresolved_phases"] == {"final": 1}
+    assert status["status"] == "degraded"
+    apps[-1].stop()
+    final = http(start(), f"/api/requests/{rid}")[2]["final_state"]
+    assert final["result"] == "INCOMPLETE"
+    assert final["unobserved_audit_phases"] == ["final"]
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_stop_drains_response_and_final_audit(lab, stream):
+    engine, _, start, apps = lab
+    engine.header_delay_s = 1.0
+    base = start()
+    app = apps[-1]
+    with ThreadPoolExecutor(max_workers=1) as executor:
+        response = executor.submit(request_output, base, stream)
+        wait_for(lambda: any(row["phase"] == "started" for row in app._records.store.read_all()[0]))
+        app.stop()
+        rows = app._records.store.read_all()[0]
+        status, rid, body = response.result(timeout=2)
+    assert status == 200 and body
+    assert [row["phase"] for row in rows if row["request_id"] == rid] == (
+        ["started", "response_started", "final"] if stream else ["started", "final"]
+    )
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize("stop_signal", [signal.SIGTERM, signal.SIGINT])
+def test_cli_signal_drains_in_flight_response(tmp_path, stream, stop_signal):
+    worker_code = """
+import sys
+from serving_runtime.config.config import MVPConfig
+from serving_runtime.devtools.mock_engine import MockEngine
+from serving_runtime.gateway.app import run
+
+original_start = MockEngine.start
+def delayed_start(self):
+    self.header_delay_s = 1.0
+    return original_start(self)
+MockEngine.start = delayed_start
+run(MVPConfig(gateway_port=0, engine_port=0, policy_path=sys.argv[1], data_dir=sys.argv[2]))
+"""
+    with subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(EXAMPLE_POLICY), str(tmp_path)],
+        stdout=subprocess.PIPE, text=True,
+    ) as process:
+        try:
+            address = process.stdout.readline()
+            assert address.startswith("Gateway: http://127.0.0.1:")
+            base = address.strip().removeprefix("Gateway: ")
+            journal = JsonlStore(tmp_path / "gateway_records.jsonl")
+            with ThreadPoolExecutor(max_workers=1) as executor:
+                response = executor.submit(request_output, base, stream)
+                wait_for(lambda: any(row["phase"] == "started" for row in journal.read_all()[0]))
+                process.send_signal(stop_signal)
+                if stop_signal == signal.SIGINT:
+                    # A launcher may forward Ctrl+C after the process group receives it.
+                    time.sleep(0.1)
+                    process.send_signal(stop_signal)
+                status, rid, body = response.result(timeout=3)
+            assert process.wait(timeout=3) == 0
+            assert status == 200 and body
+            assert [row["phase"] for row in journal.read_all()[0] if row["request_id"] == rid] == (
+                ["started", "response_started", "final"] if stream else ["started", "final"]
+            )
+        finally:
+            if process.poll() is None:
+                process.kill()

@@ -24,17 +24,47 @@ renderer = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(renderer)
 
 
-def resources(values=None):
-    if values is None:
-        data = subprocess.check_output([sys.executable, "-B", str(CUSTOMER / "render.py"), str(EXAMPLE)], text=True)
-        return [json.loads(document) for document in data.split("---\n")[1:]]
+def configured_values():
+    values = json.loads(EXAMPLE.read_text())
+    values["gateway_image"] = "customer/gateway@sha256:" + "a" * 64
+    return values
+
+
+def resources(values):
     return renderer.render(values)
+
+
+def test_example_digest_cannot_be_deployed(tmp_path):
+    values = json.loads(EXAMPLE.read_text())
+    with pytest.raises(ValueError, match="gateway_image"):
+        resources(values)
+    values["gateway_image"] = "customer/gateway@sha256:" + "0" * 64
+    with pytest.raises(ValueError, match="gateway_image"):
+        resources(values)
+    for args in (
+        ["render.py", str(EXAMPLE)],
+        ["render_engine_audit_patch.py", "--gateway-image", values["gateway_image"],
+         "--product-wheel-sha256", "1" * 64, "--engine-audit-host-path", "/srv/audit"],
+        ["collector_rbac.py", "render-rotator", "--namespace", "byul-serving",
+         "--node", "control.example", "--image", values["gateway_image"],
+         "--uid", "10011", "--gid", "10010", "--host-directory", "/etc/byul/collector-credentials"],
+    ):
+        result = subprocess.run([sys.executable, "-B", str(CUSTOMER / args[0]), *args[1:]],
+                                capture_output=True, text=True, timeout=15)
+        assert result.returncode != 0 and not result.stdout
+        assert "image" in result.stderr and "nonzero" in result.stderr
+
+    values["gateway_image"] = "customer/gateway@sha256:" + "0" * 63 + "1"
+    path = tmp_path / "configured.json"
+    path.write_text(json.dumps(values))
+    data = subprocess.check_output([sys.executable, "-B", str(CUSTOMER / "render.py"), str(path)], text=True)
+    assert [json.loads(document) for document in data.split("---\n")[1:]] == resources(values)
 
 
 @pytest.mark.parametrize("kind", ["vllm", "sglang"])
 @pytest.mark.parametrize("phase_timeline", [False, True])
 def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(tmp_path, kind, phase_timeline):
-    values = json.loads(EXAMPLE.read_text())
+    values = configured_values()
     values["engine"]["kind"] = kind
     if kind == "sglang":
         values["journal"] = {"existing_pvc": "approved-journal"}
@@ -43,8 +73,7 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
         values["engine"]["version_path"] = "/server_info"
     if phase_timeline:
         values["phase_timeline"] = True
-    rendered_values = None if kind == "vllm" and not phase_timeline else values
-    network, config, deployment, service = resources(rendered_values)
+    network, config, deployment, service = resources(values)
     assert {item["metadata"]["namespace"] for item in (network, config, deployment, service)} == {values["namespace"]}
     assert deployment["spec"]["replicas"] == 1
     assert deployment["spec"]["strategy"] == {"type": "Recreate"}
@@ -115,7 +144,7 @@ def test_customer_manifest_uses_serve_config_with_node_local_or_existing_volume(
 
 
 def test_customer_default_feeds_match_host_collector_and_read_only_mount():
-    _, config, deployment, _ = resources()
+    _, config, deployment, _ = resources(configured_values())
     pod = deployment["spec"]["template"]["spec"]
     gateway = pod["containers"][0]
     volume = next(v for v in pod["volumes"] if v["name"] == "observation")
@@ -130,7 +159,7 @@ def test_customer_default_feeds_match_host_collector_and_read_only_mount():
 
 
 def test_customer_phase_timeline_changes_only_node_config_and_immutable_config_reference():
-    values = json.loads(EXAMPLE.read_text())
+    values = configured_values()
     default = resources(values)
     assert resources({**values, "phase_timeline": False}) == default
     enabled = resources({**values, "phase_timeline": True})
@@ -150,7 +179,7 @@ def test_customer_phase_timeline_changes_only_node_config_and_immutable_config_r
 
 @pytest.mark.parametrize("kind", ["vllm", "sglang"])
 def test_customer_cache_isolation_secret_is_referenced_only(kind):
-    values = json.loads(EXAMPLE.read_text())
+    values = configured_values()
     values["engine"]["kind"] = kind
     if kind == "sglang":
         values["engine"]["version_path"] = "/server_info"
@@ -168,7 +197,7 @@ def test_customer_cache_isolation_secret_is_referenced_only(kind):
 
 
 def test_e1_pvc_reattach_preserves_target_resources_and_isolates_engines():
-    example = json.loads(EXAMPLE.read_text())
+    example = configured_values()
     rendered = {}
     for kind in ("vllm", "sglang"):
         values = deepcopy(example)
@@ -216,7 +245,7 @@ def test_e1_pvc_reattach_preserves_target_resources_and_isolates_engines():
     {"phase_timeline": None},
 ])
 def test_customer_renderer_rejects_unsafe_or_ambiguous_values(change):
-    values = json.loads(EXAMPLE.read_text())
+    values = configured_values()
     with pytest.raises(ValueError):
         renderer.render({**deepcopy(values), **change})
 
@@ -224,13 +253,13 @@ def test_customer_renderer_rejects_unsafe_or_ambiguous_values(change):
 
 @pytest.mark.parametrize("reused", ("auth_secret", "tls_secret"))
 def test_customer_renderer_requires_an_independent_cache_salt_secret(reused):
-    values = json.loads(EXAMPLE.read_text())
+    values = configured_values()
     with pytest.raises(ValueError, match="require separate Secrets"):
         renderer.render({**values, "cache_salt_secret": values[reused]})
 
 
 def test_customer_backend_credential_matches_secret_mount(tmp_path):
-    values = json.loads(EXAMPLE.read_text())
+    values = configured_values()
     values["backend_credential_secret"] = "backend-token-test"
     _, config, deployment, _ = resources(values)
     pod = deployment["spec"]["template"]["spec"]
@@ -260,3 +289,100 @@ def test_gateway_retention_enforces_by_default_and_accepts_report_only():
     assert MVPConfig().retention_enforce is True
     assert parser.parse_args(["serve"]).retention_enforce is True
     assert parser.parse_args(["serve", "--no-retention-enforce"]).retention_enforce is False
+
+
+def test_customer_sglang_default_config_maps_kv_pool_ratio():
+    settings = configured_values()
+    settings["engine"]["kind"] = "sglang"
+    _, config, _, _ = resources(settings)
+    backend = json.loads(config["data"]["backend.json"])
+    assert backend["metrics_url"] == settings["engine"]["base_url"].rstrip("/") + "/metrics"
+    mapping = backend["metrics_map"]["kv_cache_usage"]
+    assert (mapping["metric"], mapping["type"], mapping["unit"], mapping["verified"]) == (
+        "sglang:token_usage", "gauge", "ratio", False,
+    )
+
+
+def test_customer_listener_ports_match_probes_and_ingress():
+    values = dict(configured_values(), gateway_port=19000, inference_port=19001)
+    policy, config, deployment, service = resources(values)
+    node = tomllib.loads(config["data"]["node.toml"])
+    gateway = deployment["spec"]["template"]["spec"]["containers"][0]
+    assert node["gateway_port"] == 19000
+    assert "19000" in gateway["readinessProbe"]["exec"]["command"][-1]
+    assert node["inference_port"] == gateway["ports"][0]["containerPort"] == 19001
+    assert policy["spec"]["ingress"][0]["ports"][0]["port"] == 19001
+    assert service["spec"]["ports"][0]["targetPort"] == gateway["ports"][0]["name"]
+    for value in (True, 443, "8080", 19001, 65536):
+        with pytest.raises(ValueError):
+            resources(dict(values, gateway_port=value))
+
+
+def test_custom_host_audit_directory_does_not_change_container_contract():
+    import yaml
+    command = [sys.executable, str(CUSTOMER / "render_engine_audit_patch.py"),
+               "--gateway-image", "example/gateway@sha256:" + "a"*64,
+               "--product-wheel-sha256", "1"*64, "--runtime-uid", "23911", "--engine-audit-host-path"]
+    output = subprocess.check_output([*command, "/data/tenant/records"], text=True)
+    pod = yaml.safe_load(output)["spec"]["template"]["spec"]
+    assert next(v for v in pod["volumes"] if v["name"] == "engine-audit")["hostPath"]["path"] == "/data/tenant/records"
+    target = pod["containers"][0]
+    env = {item["name"]: item["value"] for item in target["env"] if "value" in item}
+    mount = next(v for v in target["volumeMounts"] if v["name"] == "engine-audit")
+    assert mount["mountPath"] == "/srv/serving/observation/engine-audit"
+    assert env["BYUL_AUDIT_LOG_PATH"] == mount["mountPath"] + "/engine_audit.jsonl"
+    assert env["BYUL_AUDIT_PLUGIN_SHA256"] == "1"*64
+    assert pod["initContainers"][0]["securityContext"]["runAsUser"] == 23911
+    for bad in ("/", "/path/../root", "/data//other"):
+        assert subprocess.run([*command, bad], capture_output=True).returncode != 0
+
+
+@pytest.mark.parametrize("wait,waiting", [(0, 0), (2.5, 41)])
+def test_customer_queue_settings_reach_serve(tmp_path, wait, waiting):
+    values = configured_values()
+    values["capacity"] = dict(max_concurrent_requests=13, max_connections=37,
+                              fair_queue_wait_s=wait, fair_queue_max_waiting=waiting,
+                              collector_interval_s=3, collector_stale_after_s=16,
+                              asset_interval_s=45, retention_interval_s=180)
+    _, config, _, _ = resources(values)
+    node = tmp_path / "node.toml"
+    node.write_text(config["data"]["node.toml"])
+    parser = build_parser()
+    cli = ["--config", str(node)]
+    apply_node_defaults(parser._command_parsers["serve"], cli, production=True)
+    options = _options_from_args(parser.parse_args(["serve", *cli]))
+    actual = MVPConfig(**options)
+    for key, expected in values["capacity"].items():
+        assert getattr(actual, key) == expected
+
+
+@pytest.mark.parametrize("key,value", [
+    ("fair_queue_wait_s", 60.1), ("fair_queue_wait_s", -1), ("fair_queue_wait_s", False),
+    ("fair_queue_max_waiting", -1), ("fair_queue_max_waiting", 0.5),
+    ("asset_interval_s", 0), ("retention_interval_s", 0), ("collector_interval_s", float("inf")),
+])
+def test_invalid_customer_capacity_stops_before_render(key, value):
+    with pytest.raises(ValueError, match=key):
+        resources(dict(configured_values(), capacity={key: value}))
+
+def test_customer_snapshot_freshness_uses_effective_poll():
+    values = configured_values()
+    values["capacity"] = {"collector_interval_s": 8, "collector_stale_after_s": 17}
+    with pytest.raises(ValueError, match="Gateway"):
+        resources(values)
+    values["capacity"]["collector_stale_after_s"] = 18
+    assert resources(values)
+
+def test_cli_uses_declared_snapshot_interval_and_effective_override():
+    parser = build_parser()
+    argv = ["mvp", "--target-pod-snapshot", "pods.json", "--collector-stale-after", "12"]
+    with pytest.raises(ValueError, match="Gateway"):
+        MVPConfig(**_options_from_args(parser.parse_args(argv)))
+    config = MVPConfig(**_options_from_args(parser.parse_args(argv + ["--target-snapshot-interval-s", "2"])))
+    assert config.target_snapshot_interval_s == 2
+
+
+def test_snapshot_cannot_expire_before_next_gateway_poll():
+    with pytest.raises(ValueError, match="Gateway"):
+        MVPConfig(target_pod_snapshot="pods.json", target_snapshot_interval_s=3.5,
+                  collector_interval_s=2.5, collector_stale_after_s=2.5)

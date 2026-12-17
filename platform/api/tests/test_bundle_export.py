@@ -37,9 +37,9 @@ def runtime_cli(monkeypatch, store_client):
 
 
 def _inputs():
-    summary = json.loads((RUNTIME / "deploy/gpu-lab/platform-approval.aws-lab.json").read_text())
+    summary = json.loads((RUNTIME / "lab/gpu-lab/platform-approval.aws-lab.json").read_text())
     server = json.loads((RUNTIME / "tests/fixtures/bundle-server-vllm.json").read_text())
-    intent = json.loads((RUNTIME / "deploy/gpu-lab/intent.aws-lab.json").read_text()
+    intent = json.loads((RUNTIME / "lab/gpu-lab/intent.aws-lab.json").read_text()
                         .replace("REPLACE_IMAGE_DIGEST_HEX", "a" * 64).replace("REPLACE_PROFILE", "test"))
     env = json.loads((ROOT / "contracts/examples/environment.json").read_text())
     env["environment_id"] = "bundle-test-env"
@@ -91,7 +91,7 @@ def test_export_real_runtime_golden_and_audit(store_client, tmp_path):
         members = {member.name: archive.extractfile(member).read() for member in archive.getmembers()}
     manifest = members["bundle-test/bundle.json"]
     assert hashlib.sha256(manifest).hexdigest() == metadata["bundle_sha256"]
-    assert members["bundle-test/runtime-policy.json"] == (RUNTIME / "deploy/gpu-lab/policy.aws-lab.json").read_bytes()
+    assert members["bundle-test/runtime-policy.json"] == (RUNTIME / "lab/gpu-lab/policy.aws-lab.json").read_bytes()
     bundle_dir = tmp_path / "bundle-test"
     bundle_dir.mkdir()
     for name, content in members.items():
@@ -305,3 +305,74 @@ def test_overview_keeps_runtime_results_when_verification_source_is_missing(tmp_
     assert overview["requests"] is not None
     assert overview["verification_error"]["code"] == "VERIFICATION_SOURCE_UNAVAILABLE"
     assert "missing-examples" not in response.text
+
+
+def test_deployment_checks_cannot_be_skipped_by_unverified_confirmation(store_client, monkeypatch):
+    state = store_client.app.state.byul
+    monkeypatch.setenv("BYUL_DEPLOYMENT_REQUIRED_CHECKS", "REQ-01,REQ-01, OBS-01")
+    checks = type(state.settings).from_env().deployment_required_checks
+    assert checks == ("REQ-01", "OBS-01")
+    monkeypatch.setattr(state, "settings", replace(state.settings, deployment_required_checks=checks))
+    env, policy = _inputs()
+    _save(store_client, env, policy)
+    assert store_client.get("/api/update/results").json()["deployment_required_checks"] == ["REQ-01", "OBS-01"]
+    response = _request(store_client, policy)
+    assert response.status_code == 409
+    assert response.json()["code"] == "DEPLOYMENT_REPORT_REQUIRED"
+    assert not (state.policies.dir.parent / "bundle_exports").exists()
+
+
+def test_report_binding_needs_a_session_approver(store_client, monkeypatch):
+    state = store_client.app.state.byul
+    monkeypatch.setattr(state, "settings", replace(state.settings, deployment_required_checks=("REQ-01",)))
+    env, policy = _inputs()
+    _save(store_client, env, policy)
+    report = {"kind": "RPT", "id": "RPT-not-approved", "revision": 1, "sha256": "a" * 64}
+    response = _request(store_client, policy, approved_update_report=report)
+    assert response.status_code == 403
+    assert response.json()["code"] == "DEPLOYMENT_APPROVER_REQUIRED"
+
+
+def test_profiled_archive_reproduces_approved_bytes_with_stub_verdict(store_client, monkeypatch):
+    """Exercise the builder and receipt, not the native Guard verdict."""
+    from byul_platform.routes import bundle_export as api
+
+    state = store_client.app.state.byul
+    monkeypatch.setattr(state, "settings", replace(state.settings, login_enabled=True,
+                                                    deployment_required_checks=("REQ-03",)))
+    env, policy = _inputs()
+    state.environments.append(env["environment_id"], 1, env, status="DRAFT", label=None)
+    saved = state.policies.append(policy["policy_id"], 1, policy, status="CONFIRMED",
+                                  label=policy["policy_version"], author_id="separate-author")
+    ref = dict(policy_id=saved.doc_id, policy_version=policy["policy_version"], sha256=saved.sha256)
+    report = dict(kind="RPT", id="RPT-contract", revision=1, sha256="c"*64)
+    generation = ["one"]
+    monkeypatch.setattr(api, "check_deployment", lambda *_: (ref, tuple(generation)))
+
+    def issue(operator, supplied=None):
+        request = api.BundleExportRequest(environment_id=env["environment_id"], environment_revision=1,
+            bundle_id="paired", approved_update_report=supplied if operator else report)
+        return api.build_bundle_archive(saved.doc_id, 1, request, state,
+            requested_by_role="runtime_operator" if operator else "approver",
+            requested_by=None if operator else policy["approval"]["approved_by"])
+
+    assert issue(True).status_code == 409
+    first = issue(False)
+    assert first.status_code == 200, first.body[:300]
+    assert issue(False).status_code == 409
+    assert issue(True, dict(report, revision=2)).status_code == 409
+    second = issue(True, report)
+    assert second.status_code == 200, second.body[:300]
+    assert first.headers["X-Byul-Bundle-Metadata"] == second.headers["X-Byul-Bundle-Metadata"]
+    with tarfile.open(fileobj=io.BytesIO(second.body), mode="r:gz") as archive:
+        manifest = json.load(archive.extractfile("paired/bundle.json"))
+    assert manifest["update_verification"]["report_ref"] == report
+    metadata = json.loads(base64.urlsafe_b64decode(second.headers["X-Byul-Bundle-Metadata"]))
+    operation = dict(kind="bundle.apply", deployment_profile=["REQ-03"], approved_update_report=report,
+                     payload=dict(policy_id=saved.doc_id, policy_revision=1, bundle_id="paired",
+                                  bundle_sha256=metadata["bundle_sha256"]))
+    api.recheck_operation(state, operation)
+    generation.append("two")
+    with pytest.raises(api.Unbound, match="DEPLOYMENT_APPROVAL_MISMATCH"):
+        api.recheck_operation(state, operation)
+    assert issue(True).status_code == 409

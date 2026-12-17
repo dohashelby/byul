@@ -149,6 +149,100 @@
         ],
         "summary": "Events",
         "operationId": "events_api_runtime_events_get",
+        "parameters": [
+          {
+            "name": "source",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "tetragon",
+                    "hubble"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Source"
+            }
+          },
+          {
+            "name": "from",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "name": "to",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "To"
+            }
+          },
+          {
+            "name": "event_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^feed:[0-9a-f]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Id"
+            }
+          },
+          {
+            "name": "verdict",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "enum": [
+                    "dropped",
+                    "forwarded",
+                    "policy_denied"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Verdict"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -156,6 +250,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RuntimeEventList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -384,6 +488,625 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/GpuStatusResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/checks/{framework_id}/update-evidence": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Check Update Evidence",
+        "operationId": "check_update_evidence_api_runtime_checks__framework_id__update_evidence_get",
+        "parameters": [
+          {
+            "name": "framework_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Framework Id"
+            }
+          },
+          {
+            "name": "report_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+              "title": "Report Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "title": "Revision"
+            }
+          },
+          {
+            "name": "sha256",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$",
+              "title": "Sha256"
+            }
+          },
+          {
+            "name": "artifact_sha256",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-f0-9]{64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Artifact Sha256"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/access": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Read Access",
+        "operationId": "read_access_api_runtime_access_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessSnapshot"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Update Access",
+        "operationId": "update_access_api_runtime_access_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/access/preview": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Preview Access",
+        "operationId": "preview_access_api_runtime_access_preview_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccessUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/account-activity": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Activity",
+        "operationId": "activity_api_runtime_account_activity_get",
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "30",
+                "60"
+              ],
+              "type": "string",
+              "default": "60",
+              "title": "Minutes"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountActivity"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/maintenance": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Read Maintenance",
+        "operationId": "read_maintenance_api_runtime_maintenance_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceState"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Change Maintenance",
+        "operationId": "change_maintenance_api_runtime_maintenance_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MaintenanceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MaintenanceState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/asset-history": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Asset History",
+        "operationId": "asset_history_api_runtime_asset_history_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AssetHistory"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/node": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Read Node",
+        "operationId": "read_node_api_runtime_node_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSnapshot"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Update Node",
+        "operationId": "update_node_api_runtime_node_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/node/backup": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Backup Node",
+        "operationId": "backup_node_api_runtime_node_backup_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeRevision"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/node/restore": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Restore Node",
+        "operationId": "restore_node_api_runtime_node_restore_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeRestore"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/node/restart": {
+      "post": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Restart Node",
+        "operationId": "restart_node_api_runtime_node_restart_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NodeRestart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NodeSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/notifications": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Read Notifications",
+        "operationId": "read_notifications_api_runtime_notifications_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSnapshot"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Save Notifications",
+        "operationId": "save_notifications_api_runtime_notifications_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NotificationSelection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotificationSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/retention": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Read Retention",
+        "operationId": "read_retention_api_runtime_retention_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSnapshot"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Save Retention",
+        "operationId": "save_retention_api_runtime_retention_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RetentionUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RetentionSnapshot"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -1319,6 +2042,57 @@
         }
       }
     },
+    "/api/policies/{doc_id}/revisions/{revision}/risk-review": {
+      "get": {
+        "tags": [
+          "documents"
+        ],
+        "summary": "Read Review",
+        "operationId": "read_review_api_policies__doc_id__revisions__revision__risk_review_get",
+        "parameters": [
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          },
+          {
+            "name": "revision",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Revision"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RiskBoard"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/policies/{doc_id}/revisions/{revision}/bundle": {
       "post": {
         "tags": [
@@ -1824,6 +2598,47 @@
         }
       }
     },
+    "/api/evidence/verify": {
+      "post": {
+        "tags": [
+          "evidence"
+        ],
+        "summary": "Verify Evidence",
+        "operationId": "verify_evidence_api_evidence_verify_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EvidenceVerificationRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvidenceVerification"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/auth/me": {
       "get": {
         "tags": [
@@ -1949,6 +2764,877 @@
   },
   "components": {
     "schemas": {
+      "AccessChange": {
+        "properties": {
+          "roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roles"
+          },
+          "allowed_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "pattern": "^\\S(.*\\S)?$"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Models"
+          },
+          "allowed_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "pattern": "^\\S(.*\\S)?$"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Tools"
+          },
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "interactive",
+                  "standard",
+                  "batch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class"
+          },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "principal_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "title": "Principal Id"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "disabled": {
+            "type": "boolean",
+            "title": "Disabled",
+            "default": false
+          },
+          "token": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "password",
+                "writeOnly": true
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token"
+          },
+          "revoke": {
+            "type": "boolean",
+            "title": "Revoke",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "principal_id"
+        ],
+        "title": "AccessChange"
+      },
+      "AccessGroup": {
+        "properties": {
+          "roles": {
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+            },
+            "type": "array",
+            "title": "Roles",
+            "description": "기존 파일에 그룹 기본 역할이 없으면 빈 목록을 유지할 수 있습니다."
+          },
+          "allowed_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "pattern": "^\\S(.*\\S)?$"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Models"
+          },
+          "allowed_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "pattern": "^\\S(.*\\S)?$"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Tools"
+          },
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "interactive",
+                  "standard",
+                  "batch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class"
+          },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "group_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "title": "Group Id"
+          },
+          "shared_rate_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "roles",
+          "group_id"
+        ],
+        "title": "AccessGroup"
+      },
+      "AccessMember": {
+        "properties": {
+          "roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roles"
+          },
+          "allowed_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "pattern": "^\\S(.*\\S)?$"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Models"
+          },
+          "allowed_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "pattern": "^\\S(.*\\S)?$"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Tools"
+          },
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "interactive",
+                  "standard",
+                  "batch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class"
+          },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "principal_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "title": "Principal Id"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "disabled": {
+            "type": "boolean",
+            "title": "Disabled",
+            "default": false
+          },
+          "effective": {
+            "$ref": "#/components/schemas/AccessValues"
+          },
+          "revoked": {
+            "type": "boolean",
+            "title": "Revoked"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "principal_id",
+          "effective",
+          "revoked"
+        ],
+        "title": "AccessMember"
+      },
+      "AccessPreview": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "added": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Added"
+          },
+          "removed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Removed"
+          },
+          "changed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Changed"
+          },
+          "unchanged": {
+            "type": "integer",
+            "title": "Unchanged"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "added",
+          "removed",
+          "changed",
+          "unchanged"
+        ],
+        "title": "AccessPreview"
+      },
+      "AccessSnapshot": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/AccessGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/AccessMember"
+            },
+            "type": "array",
+            "title": "Users"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_configured",
+              "pending",
+              "applied",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "groups",
+          "users",
+          "status",
+          "checked_at"
+        ],
+        "title": "AccessSnapshot"
+      },
+      "AccessUpdate": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/AccessGroup"
+            },
+            "type": "array",
+            "title": "Groups"
+          },
+          "users": {
+            "items": {
+              "$ref": "#/components/schemas/AccessChange"
+            },
+            "type": "array",
+            "title": "Users"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "groups",
+          "users"
+        ],
+        "title": "AccessUpdate"
+      },
+      "AccessValues": {
+        "properties": {
+          "roles": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Roles"
+          },
+          "allowed_models": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "pattern": "^\\S(.*\\S)?$"
+                },
+                "type": "array",
+                "minItems": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Models"
+          },
+          "allowed_tools": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string",
+                  "maxLength": 512,
+                  "minLength": 1,
+                  "pattern": "^\\S(.*\\S)?$"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allowed Tools"
+          },
+          "max_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Output Tokens"
+          },
+          "service_class": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "interactive",
+                  "standard",
+                  "batch"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Service Class"
+          },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "AccessValues"
+      },
+      "AccountActivity": {
+        "properties": {
+          "start_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Start At"
+          },
+          "end_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "End At"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "buckets": {
+            "items": {
+              "$ref": "#/components/schemas/ActivityBucket"
+            },
+            "type": "array",
+            "maxItems": 4096,
+            "title": "Buckets"
+          }
+        },
+        "type": "object",
+        "required": [
+          "start_at",
+          "end_at",
+          "truncated",
+          "buckets"
+        ],
+        "title": "AccountActivity"
+      },
+      "ActivityBucket": {
+        "properties": {
+          "minute": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Minute"
+          },
+          "principal_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Id"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "requests": {
+            "type": "integer",
+            "maximum": 4096.0,
+            "minimum": 1.0,
+            "title": "Requests"
+          },
+          "allowed": {
+            "type": "integer",
+            "maximum": 4096.0,
+            "minimum": 0.0,
+            "title": "Allowed"
+          },
+          "denied": {
+            "type": "integer",
+            "maximum": 4096.0,
+            "minimum": 0.0,
+            "title": "Denied"
+          },
+          "token_samples": {
+            "type": "integer",
+            "maximum": 4096.0,
+            "minimum": 0.0,
+            "title": "Token Samples"
+          },
+          "prompt_tokens": {
+            "type": "integer",
+            "maximum": 8796093022208.0,
+            "minimum": 0.0,
+            "title": "Prompt Tokens"
+          },
+          "completion_tokens": {
+            "type": "integer",
+            "maximum": 8796093022208.0,
+            "minimum": 0.0,
+            "title": "Completion Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minute",
+          "principal_id",
+          "requests",
+          "allowed",
+          "denied",
+          "token_samples",
+          "prompt_tokens",
+          "completion_tokens"
+        ],
+        "title": "ActivityBucket"
+      },
+      "ApprovedUpdateReport": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "RPT",
+            "title": "Kind"
+          },
+          "id": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Revision"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Sha256"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "revision",
+          "sha256"
+        ],
+        "title": "ApprovedUpdateReport"
+      },
+      "AssetHash": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[^/\\\\][^\\\\]*$",
+            "title": "Name"
+          },
+          "approved": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Approved"
+          },
+          "observed": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "match",
+              "changed",
+              "missing",
+              "unreadable",
+              "symlink"
+            ],
+            "title": "State"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "approved",
+          "observed",
+          "state"
+        ],
+        "title": "AssetHash"
+      },
+      "AssetHistory": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "title": "State"
+          },
+          "entries": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/AssetRevision"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entries"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "state",
+          "entries"
+        ],
+        "title": "AssetHistory"
+      },
+      "AssetRevision": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "manifest": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Manifest"
+          },
+          "fingerprint": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Fingerprint"
+          },
+          "intact": {
+            "type": "boolean",
+            "title": "Intact"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/AssetHash"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "at",
+          "manifest",
+          "fingerprint",
+          "intact",
+          "total",
+          "files"
+        ],
+        "title": "AssetRevision"
+      },
       "AuthMe": {
         "properties": {
           "login_enabled": {
@@ -2074,8 +3760,69 @@
         ],
         "title": "AxisRow"
       },
+      "BackupSchedule": {
+        "properties": {
+          "minutes": {
+            "type": "integer",
+            "title": "Minutes"
+          },
+          "due": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Due"
+          },
+          "last_success": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "disabled",
+              "waiting",
+              "running",
+              "failed",
+              "full",
+              "verified"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "minutes",
+          "due",
+          "last_success",
+          "status"
+        ],
+        "title": "BackupSchedule"
+      },
       "BundleExportRequest": {
         "properties": {
+          "approved_update_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovedUpdateReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "environment_id": {
             "type": "string",
             "title": "Environment Id"
@@ -2185,6 +3932,79 @@
         "additionalProperties": false,
         "type": "object",
         "title": "Claim"
+      },
+      "CurrentRetention": {
+        "properties": {
+          "max_age_days": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age Days"
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes"
+          },
+          "enforce": {
+            "type": "boolean",
+            "title": "Enforce"
+          },
+          "managed": {
+            "type": "boolean",
+            "title": "Managed"
+          },
+          "error": {
+            "type": "boolean",
+            "title": "Error"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_age_days",
+          "max_bytes",
+          "enforce",
+          "managed",
+          "error"
+        ],
+        "title": "CurrentRetention"
+      },
+      "DeploymentCandidate": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "revision": {
+            "type": "integer",
+            "title": "Revision"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "sha256"
+        ],
+        "title": "DeploymentCandidate"
       },
       "DiffEntry": {
         "properties": {
@@ -2378,6 +4198,17 @@
       },
       "EvidenceEntry": {
         "properties": {
+          "verification_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Ref"
+          },
           "producer": {
             "type": "string",
             "title": "Producer"
@@ -2437,6 +4268,45 @@
           "source"
         ],
         "title": "EvidenceList"
+      },
+      "EvidenceVerification": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "match",
+              "mismatch",
+              "unavailable",
+              "too_large"
+            ],
+            "title": "Status"
+          },
+          "checked_at": {
+            "type": "string",
+            "title": "Checked At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "checked_at"
+        ],
+        "title": "EvidenceVerification"
+      },
+      "EvidenceVerificationRequest": {
+        "properties": {
+          "verification_ref": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}:(0|[1-9][0-9]{0,7})$",
+            "title": "Verification Ref"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "verification_ref"
+        ],
+        "title": "EvidenceVerificationRequest"
       },
       "Expected": {
         "properties": {
@@ -2653,6 +4523,18 @@
             "type": "array",
             "maxItems": 16,
             "title": "Gpus"
+          },
+          "scope_started_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Started At"
           }
         },
         "type": "object",
@@ -3058,6 +4940,151 @@
         ],
         "title": "LoginBody"
       },
+      "MaintenanceRequest": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "upgrade",
+              "rollback",
+              "backup",
+              "restore",
+              "renew",
+              "schedule"
+            ],
+            "title": "Action"
+          },
+          "minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Minutes"
+          },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "action"
+        ],
+        "title": "MaintenanceRequest"
+      },
+      "MaintenanceState": {
+        "properties": {
+          "schedule": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BackupSchedule"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "configured": {
+            "type": "boolean",
+            "title": "Configured"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "previous": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Previous"
+          },
+          "releases": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Releases"
+          },
+          "backups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Backups"
+          },
+          "restores": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Restores"
+          },
+          "credential_ready": {
+            "type": "boolean",
+            "title": "Credential Ready"
+          },
+          "credential_expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Expires At"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "configured",
+          "current",
+          "previous",
+          "releases",
+          "backups",
+          "restores",
+          "credential_ready",
+          "credential_expires_at"
+        ],
+        "title": "MaintenanceState"
+      },
       "ManifestRef": {
         "properties": {
           "kind": {
@@ -3346,6 +5373,291 @@
         ],
         "title": "MonitorWindow"
       },
+      "NodeRestart": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "confirmation": {
+            "type": "string",
+            "const": "GATEWAY_RESTART",
+            "title": "Confirmation"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "confirmation"
+        ],
+        "title": "NodeRestart"
+      },
+      "NodeRestore": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "backup": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Backup"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "backup"
+        ],
+        "title": "NodeRestore"
+      },
+      "NodeRevision": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision"
+        ],
+        "title": "NodeRevision"
+      },
+      "NodeSettings": {
+        "properties": {
+          "backend": {
+            "type": "string",
+            "enum": [
+              "mock",
+              "vllm",
+              "sglang"
+            ],
+            "title": "Backend"
+          },
+          "gateway_port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Gateway Port"
+          },
+          "engine_port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Engine Port"
+          },
+          "max_concurrent_requests": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Max Concurrent Requests"
+          },
+          "max_connections": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Max Connections"
+          },
+          "backend_overrides": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "relay_timeout_s",
+                "stream_idle_timeout_s",
+                "request_deadline_s"
+              ]
+            },
+            "type": "array",
+            "title": "Backend Overrides"
+          },
+          "relay_timeout_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Relay Timeout S"
+          },
+          "stream_idle_timeout_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Stream Idle Timeout S"
+          },
+          "request_header_timeout_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Request Header Timeout S"
+          },
+          "request_body_timeout_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Request Body Timeout S"
+          },
+          "fair_queue_wait_s": {
+            "type": "number",
+            "maximum": 60.0,
+            "minimum": 0.0,
+            "title": "Fair Queue Wait S"
+          },
+          "fair_queue_max_waiting": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 0.0,
+            "title": "Fair Queue Max Waiting"
+          },
+          "retention_interval_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Retention Interval S"
+          },
+          "request_deadline_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Request Deadline S"
+          },
+          "collector_interval_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Collector Interval S"
+          },
+          "collector_stale_after_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Collector Stale After S"
+          },
+          "asset_interval_s": {
+            "type": "number",
+            "maximum": 86400.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Asset Interval S"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "backend",
+          "gateway_port",
+          "engine_port",
+          "max_concurrent_requests",
+          "max_connections",
+          "backend_overrides",
+          "relay_timeout_s",
+          "stream_idle_timeout_s",
+          "request_header_timeout_s",
+          "request_body_timeout_s",
+          "fair_queue_wait_s",
+          "fair_queue_max_waiting",
+          "retention_interval_s",
+          "request_deadline_s",
+          "collector_interval_s",
+          "collector_stale_after_s",
+          "asset_interval_s"
+        ],
+        "title": "NodeSettings"
+      },
+      "NodeSnapshot": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_configured",
+              "pending",
+              "failed",
+              "applied"
+            ],
+            "title": "Status"
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NodeSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "backups": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Backups"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "restart_available": {
+            "type": "boolean",
+            "title": "Restart Available"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "status",
+          "settings",
+          "current",
+          "backups",
+          "checked_at",
+          "restart_available"
+        ],
+        "title": "NodeSnapshot"
+      },
+      "NodeUpdate": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$",
+            "title": "Revision"
+          },
+          "settings": {
+            "$ref": "#/components/schemas/NodeSettings"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "settings"
+        ],
+        "title": "NodeUpdate"
+      },
       "NotSelectedRow": {
         "properties": {
           "check_id": {
@@ -3377,6 +5689,142 @@
           "reason"
         ],
         "title": "NotSelectedRow"
+      },
+      "NotificationSelection": {
+        "properties": {
+          "channel": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$",
+            "title": "Channel"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "failure_threshold": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Threshold"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "channel"
+        ],
+        "title": "NotificationSelection"
+      },
+      "NotificationSnapshot": {
+        "properties": {
+          "channels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Channels"
+          },
+          "failure_threshold": {
+            "type": "integer",
+            "title": "Failure Threshold",
+            "default": 2
+          },
+          "current_threshold": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current Threshold"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision",
+            "default": ""
+          },
+          "channel": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Channel"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "preview",
+                  "send"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_configured",
+              "pending",
+              "applied",
+              "failed"
+            ],
+            "title": "Status"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "channels",
+          "status"
+        ],
+        "title": "NotificationSnapshot"
       },
       "OperationRequest": {
         "properties": {
@@ -3493,6 +5941,16 @@
             "title": "Cilium Apply",
             "default": false
           },
+          "approved_update_report": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ApprovedUpdateReport"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "server_values_override": {
             "anyOf": [
               {
@@ -3571,7 +6029,7 @@
           "requests": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/RequestSummary"
+                "$ref": "#/components/schemas/RequestTotals"
               },
               {
                 "type": "null"
@@ -4178,6 +6636,68 @@
           "action"
         ],
         "title": "PreparationIssue"
+      },
+      "RateLimit": {
+        "properties": {
+          "requests_per_minute": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Requests Per Minute"
+          },
+          "burst": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Burst"
+          },
+          "max_concurrent": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent"
+          },
+          "tokens_per_minute": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Per Minute"
+          },
+          "token_burst": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 9007199254740991.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Token Burst"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "requests_per_minute",
+          "burst"
+        ],
+        "title": "RateLimit"
       },
       "ReportCheck": {
         "properties": {
@@ -5715,6 +8235,20 @@
             "type": "boolean",
             "title": "History Truncated",
             "default": false
+          },
+          "trend": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/RequestTrendPoint"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trend"
           }
         },
         "type": "object",
@@ -5726,6 +8260,99 @@
           "source"
         ],
         "title": "RequestSummary"
+      },
+      "RequestTotals": {
+        "properties": {
+          "counts": {
+            "$ref": "#/components/schemas/RequestCounts"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "corrupt_lines": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Corrupt Lines"
+          },
+          "generated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Generated At"
+          },
+          "source": {
+            "$ref": "#/components/schemas/SourceInfo"
+          },
+          "counts_lower_bound": {
+            "type": "boolean",
+            "title": "Counts Lower Bound",
+            "default": false
+          },
+          "history_truncated": {
+            "type": "boolean",
+            "title": "History Truncated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "counts",
+          "total",
+          "corrupt_lines",
+          "generated_at",
+          "source"
+        ],
+        "title": "RequestTotals"
+      },
+      "RequestTrendPoint": {
+        "properties": {
+          "recorded_at": {
+            "type": "string",
+            "title": "Recorded At"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "allowed",
+              "denied",
+              "invalid",
+              "engine_rejected",
+              "error",
+              "unknown"
+            ],
+            "title": "Outcome"
+          },
+          "reason_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason Code"
+          }
+        },
+        "type": "object",
+        "required": [
+          "recorded_at",
+          "outcome",
+          "reason_code"
+        ],
+        "title": "RequestTrendPoint"
       },
       "Result": {
         "properties": {
@@ -5869,6 +8496,106 @@
         ],
         "title": "Result"
       },
+      "RetentionSnapshot": {
+        "properties": {
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "not_configured",
+              "pending",
+              "applied",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "max_age_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Age Days"
+          },
+          "max_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Bytes"
+          },
+          "current": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CurrentRetention"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "revision",
+          "status",
+          "checked_at",
+          "max_age_days",
+          "max_bytes",
+          "current"
+        ],
+        "title": "RetentionSnapshot"
+      },
+      "RetentionUpdate": {
+        "properties": {
+          "max_age_days": {
+            "type": "integer",
+            "maximum": 36500.0,
+            "minimum": 1.0,
+            "title": "Max Age Days"
+          },
+          "max_bytes": {
+            "type": "integer",
+            "maximum": 9007199254740991.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Max Bytes"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "max_age_days",
+          "max_bytes",
+          "revision"
+        ],
+        "title": "RetentionUpdate"
+      },
       "RevalidationList": {
         "properties": {
           "items": {
@@ -6003,6 +8730,107 @@
           "status"
         ],
         "title": "RevisionMeta"
+      },
+      "RiskBoard": {
+        "properties": {
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "report_revision": {
+            "type": "integer",
+            "title": "Report Revision"
+          },
+          "report_sha256": {
+            "type": "string",
+            "title": "Report Sha256"
+          },
+          "findings": {
+            "items": {
+              "$ref": "#/components/schemas/RiskFinding"
+            },
+            "type": "array",
+            "title": "Findings"
+          },
+          "pending_checks": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Pending Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "report_id",
+          "report_revision",
+          "report_sha256",
+          "findings",
+          "pending_checks"
+        ],
+        "title": "RiskBoard"
+      },
+      "RiskFinding": {
+        "properties": {
+          "check_id": {
+            "type": "string",
+            "title": "Check Id"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "security": {
+            "type": "string",
+            "enum": [
+              "FAIL",
+              "PASS"
+            ],
+            "title": "Security"
+          },
+          "impact": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Impact"
+          },
+          "verification_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Level"
+          },
+          "observations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Observations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "check_id",
+          "question",
+          "security",
+          "impact",
+          "verification_level",
+          "observations"
+        ],
+        "title": "RiskFinding"
       },
       "RouteAuditActor": {
         "properties": {
@@ -6384,6 +9212,22 @@
             },
             "type": "object",
             "title": "Source Windows"
+          },
+          "mapping_issues": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Mapping Issues"
+          },
+          "supporting_evidence": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Supporting Evidence"
           }
         },
         "type": "object",
@@ -6441,9 +9285,22 @@
           "update": {
             "$ref": "#/components/schemas/CheckPackLink"
           },
+          "update_execution": {
+            "$ref": "#/components/schemas/UpdateCheckExecution"
+          },
           "observed_events": {
             "type": "integer",
             "title": "Observed Events"
+          },
+          "declared_events": {
+            "type": "integer",
+            "title": "Declared Events",
+            "default": 0
+          },
+          "related_events": {
+            "type": "integer",
+            "title": "Related Events",
+            "default": 0
           },
           "evidence_refs": {
             "items": {
@@ -6456,7 +9313,8 @@
             "type": "string",
             "enum": [
               "observed",
-              "unobserved"
+              "unobserved",
+              "declared"
             ],
             "title": "Observation State"
           }
@@ -8490,6 +11348,112 @@
         ],
         "title": "TetragonVerification"
       },
+      "UpdateCheckExecution": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "retired",
+              "blocked",
+              "bound"
+            ],
+            "title": "State",
+            "default": "missing"
+          },
+          "basis": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "historical",
+                  "current"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Basis"
+          },
+          "recorded_verdict": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "PASS",
+                  "FAIL",
+                  "UNKNOWN",
+                  "NOT_APPLICABLE"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recorded Verdict"
+          },
+          "reason_codes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reason Codes"
+          },
+          "report_ref": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Report Ref"
+          },
+          "result_ref": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Result Ref"
+          },
+          "evidence_ref": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Evidence Ref"
+          },
+          "links": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Links"
+          }
+        },
+        "type": "object",
+        "title": "UpdateCheckExecution"
+      },
       "UpdateExecutionSettings": {
         "properties": {
           "available": {
@@ -8811,6 +11775,21 @@
           "policy": {
             "$ref": "#/components/schemas/DocumentSelection"
           },
+          "policy_binding": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "baseline",
+                  "candidate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Policy Binding"
+          },
           "environment": {
             "anyOf": [
               {
@@ -8891,6 +11870,16 @@
       },
       "VerificationDetail": {
         "properties": {
+          "deployment_candidate": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeploymentCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "item": {
             "$ref": "#/components/schemas/VerificationResult"
           },
@@ -8936,6 +11925,13 @@
       },
       "VerificationList": {
         "properties": {
+          "deployment_required_checks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deployment Required Checks"
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/VerificationResult"
@@ -8956,6 +11952,7 @@
         },
         "type": "object",
         "required": [
+          "deployment_required_checks",
           "items",
           "invalid",
           "source"
@@ -9733,7 +12730,8 @@
                   "gateway_schema_version": {
                     "enum": [
                       "runtime-mvp/1.1",
-                      "runtime-mvp/1.2"
+                      "runtime-mvp/1.2",
+                      "runtime-mvp/1.3"
                     ]
                   },
                   "gateway_cache_isolation": {
@@ -10899,7 +13897,7 @@
             ],
             "properties": {
               "gateway": {
-                "description": "runtime-mvp/1.1·1.2 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지.",
+                "description": "runtime-mvp/1.1·1.2·1.3 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지.",
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
@@ -10944,6 +13942,190 @@
                   },
                   "extra_fields": {
                     "type": "object"
+                  },
+                  "field_opening": {
+                    "description": "Gateway 1.3에서 두 기능의 허용 여부를 명시한다. 도구를 열 때 허용할 이름을 지정한다.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tools",
+                      "structured_output"
+                    ],
+                    "properties": {
+                      "tools": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "enabled"
+                        ],
+                        "if": {
+                          "properties": {
+                            "enabled": {
+                              "const": true
+                            }
+                          }
+                        },
+                        "then": {
+                          "required": [
+                            "allowed_tool_names"
+                          ]
+                        },
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "required_role": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                          },
+                          "allowed_tool_names": {
+                            "type": "array",
+                            "minItems": 1,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                            }
+                          },
+                          "tool_roles": {
+                            "type": "object",
+                            "minProperties": 1,
+                            "propertyNames": {
+                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                            },
+                            "additionalProperties": {
+                              "type": "array",
+                              "minItems": 1,
+                              "uniqueItems": true,
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                              }
+                            }
+                          },
+                          "max_tools": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "max_tool_definition_bytes": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "max_total_definition_bytes": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "tool_choice": {
+                            "type": "array",
+                            "minItems": 1,
+                            "uniqueItems": true,
+                            "items": {
+                              "enum": [
+                                "none",
+                                "named",
+                                "required",
+                                "auto"
+                              ]
+                            }
+                          },
+                          "parallel_tool_calls": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "structured_output": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "enabled"
+                        ],
+                        "if": {
+                          "required": [
+                            "mode"
+                          ],
+                          "properties": {
+                            "mode": {
+                              "const": "registered"
+                            }
+                          }
+                        },
+                        "then": {
+                          "required": [
+                            "registered_sha256"
+                          ]
+                        },
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "required_role": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                          },
+                          "mode": {
+                            "enum": [
+                              "limits",
+                              "registered"
+                            ]
+                          },
+                          "registered_sha256": {
+                            "type": "array",
+                            "minItems": 1,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            }
+                          },
+                          "limits": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "max_schema_bytes": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "max_depth": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "max_properties": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "max_enum_items": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "allowed_keywords": {
+                                "type": "array",
+                                "minItems": 1,
+                                "uniqueItems": true,
+                                "items": {
+                                  "enum": [
+                                    "type",
+                                    "properties",
+                                    "required",
+                                    "items",
+                                    "enum",
+                                    "const",
+                                    "minimum",
+                                    "maximum",
+                                    "minLength",
+                                    "maxLength",
+                                    "minItems",
+                                    "maxItems",
+                                    "additionalProperties",
+                                    "description",
+                                    "title"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               },
@@ -11984,6 +15166,46 @@
                   "null"
                 ]
               },
+              "kv_prefix_reuse_reason": {
+                "description": "KV 전체 계측 또는 일부 생산자 출처를 확인하지 못한 사유.",
+                "enum": [
+                  "audit_not_configured",
+                  "request_window_incomplete",
+                  "request_records_ambiguous",
+                  "request_context_unverified",
+                  "audit_window_incomplete",
+                  "audit_record_missing",
+                  "audit_records_ambiguous",
+                  "audit_context_mismatch",
+                  "audit_hits_invalid_or_clipped",
+                  "producer_unverified",
+                  "audit_read_failed"
+                ]
+              },
+              "kv_prefix_reuse": {
+                "description": "vLLM이 이 요청에서 관측한 재사용 블록 수. 항목이 없으면 계측 미확인.",
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "same_principal_blocks",
+                  "cross_principal_blocks",
+                  "source_unknown_blocks"
+                ],
+                "properties": {
+                  "same_principal_blocks": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "cross_principal_blocks": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "source_unknown_blocks": {
+                    "type": "integer",
+                    "minimum": 0
+                  }
+                }
+              },
               "cache_isolation": {
                 "description": "요청에 적용된 사용자별 prefix cache 분리 상태. applied가 null이면 구형 runtime 또는 확인할 수 없는 형식이다.",
                 "type": "object",
@@ -12295,6 +15517,13 @@
                   "string",
                   "null"
                 ]
+              },
+              "group_id": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
               },
               "roles": {
                 "type": "array",
@@ -12937,7 +16166,13 @@
               "slot_overflow",
               "slot_copy_predates_event",
               "relay_gap_overlap",
-              "event_before_oldest_audit_record"
+              "event_before_oldest_audit_record",
+              "conflicting_audit_ids",
+              "unresolved_audit",
+              "non_request_scope",
+              "multiple_requests",
+              "duplicate_candidate",
+              "incomplete_batch"
             ]
           },
           "plugin_match": {
@@ -13162,6 +16397,14 @@
               "string",
               "null"
             ]
+          },
+          "stage_id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "batch_tick": {
+            "type": "integer",
+            "minimum": 1
           },
           "slot_state": {
             "const": "entered"
@@ -13408,6 +16651,37 @@
               "last_history"
             ],
             "properties": {
+              "snapshot_timing": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "configured_interval_s",
+                  "query_timeout_s",
+                  "poll_interval_s",
+                  "stale_after_s"
+                ],
+                "properties": {
+                  "configured_interval_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "query_timeout_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "poll_interval_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  },
+                  "stale_after_s": {
+                    "type": "number",
+                    "exclusiveMinimum": 0
+                  }
+                }
+              },
               "target_ref": {
                 "oneOf": [
                   {
@@ -13443,6 +16717,10 @@
                 "type": "string"
               },
               "instance_observed_at": {
+                "$ref": "#/components/schemas/Common_nullable_timestamp"
+              },
+              "scope_started_at": {
+                "description": "Stable start of the observed instance scope, shared with GPU status. Contains no instance identifier.",
                 "$ref": "#/components/schemas/Common_nullable_timestamp"
               },
               "instance_pod": {
@@ -13608,6 +16886,36 @@
               "profile": {
                 "type": [
                   "string",
+                  "null"
+                ]
+              },
+              "feature_switches": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": false,
+                "required": [
+                  "tools",
+                  "structured_output",
+                  "multimodal"
+                ],
+                "properties": {
+                  "tools": {
+                    "type": "boolean"
+                  },
+                  "structured_output": {
+                    "type": "boolean"
+                  },
+                  "multimodal": {
+                    "type": "boolean"
+                  }
+                }
+              },
+              "tested_combination": {
+                "description": "Gateway가 사전 시험한 기능 조합에 포함되는지 표시합니다. 현재 배포의 시험 결과는 별도로 확인합니다.",
+                "type": [
+                  "boolean",
                   "null"
                 ]
               },
@@ -16373,7 +19681,7 @@
             ],
             "properties": {
               "gateway": {
-                "description": "runtime-mvp/1.1·1.2 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지.",
+                "description": "runtime-mvp/1.1·1.2·1.3 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지.",
                 "type": "object",
                 "additionalProperties": false,
                 "required": [
@@ -16418,6 +19726,190 @@
                   },
                   "extra_fields": {
                     "type": "object"
+                  },
+                  "field_opening": {
+                    "description": "Gateway 1.3에서 두 기능의 허용 여부를 명시한다. 도구를 열 때 허용할 이름을 지정한다.",
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "tools",
+                      "structured_output"
+                    ],
+                    "properties": {
+                      "tools": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "enabled"
+                        ],
+                        "if": {
+                          "properties": {
+                            "enabled": {
+                              "const": true
+                            }
+                          }
+                        },
+                        "then": {
+                          "required": [
+                            "allowed_tool_names"
+                          ]
+                        },
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "required_role": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                          },
+                          "allowed_tool_names": {
+                            "type": "array",
+                            "minItems": 1,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                            }
+                          },
+                          "tool_roles": {
+                            "type": "object",
+                            "minProperties": 1,
+                            "propertyNames": {
+                              "pattern": "^[A-Za-z0-9_-]{1,64}$"
+                            },
+                            "additionalProperties": {
+                              "type": "array",
+                              "minItems": 1,
+                              "uniqueItems": true,
+                              "items": {
+                                "type": "string",
+                                "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                              }
+                            }
+                          },
+                          "max_tools": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "max_tool_definition_bytes": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "max_total_definition_bytes": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "tool_choice": {
+                            "type": "array",
+                            "minItems": 1,
+                            "uniqueItems": true,
+                            "items": {
+                              "enum": [
+                                "none",
+                                "named",
+                                "required",
+                                "auto"
+                              ]
+                            }
+                          },
+                          "parallel_tool_calls": {
+                            "type": "boolean"
+                          }
+                        }
+                      },
+                      "structured_output": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "required": [
+                          "enabled"
+                        ],
+                        "if": {
+                          "required": [
+                            "mode"
+                          ],
+                          "properties": {
+                            "mode": {
+                              "const": "registered"
+                            }
+                          }
+                        },
+                        "then": {
+                          "required": [
+                            "registered_sha256"
+                          ]
+                        },
+                        "properties": {
+                          "enabled": {
+                            "type": "boolean"
+                          },
+                          "required_role": {
+                            "type": "string",
+                            "pattern": "^[a-z][a-z0-9_-]{0,63}$"
+                          },
+                          "mode": {
+                            "enum": [
+                              "limits",
+                              "registered"
+                            ]
+                          },
+                          "registered_sha256": {
+                            "type": "array",
+                            "minItems": 1,
+                            "uniqueItems": true,
+                            "items": {
+                              "type": "string",
+                              "pattern": "^[a-f0-9]{64}$"
+                            }
+                          },
+                          "limits": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                              "max_schema_bytes": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "max_depth": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "max_properties": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "max_enum_items": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "allowed_keywords": {
+                                "type": "array",
+                                "minItems": 1,
+                                "uniqueItems": true,
+                                "items": {
+                                  "enum": [
+                                    "type",
+                                    "properties",
+                                    "required",
+                                    "items",
+                                    "enum",
+                                    "const",
+                                    "minimum",
+                                    "maximum",
+                                    "minLength",
+                                    "maxLength",
+                                    "minItems",
+                                    "maxItems",
+                                    "additionalProperties",
+                                    "description",
+                                    "title"
+                                  ]
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
                   }
                 }
               },

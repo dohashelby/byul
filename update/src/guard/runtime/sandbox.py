@@ -45,9 +45,12 @@ def pull_images(docker: Docker) -> dict[str, str | None]:
     return {img: docker.image_digest(img, timeout=T) for img in (NGINX_IMAGE, PYTHON_IMAGE)}
 
 
-def _probe_in(docker: Docker, network: str, requests: list[dict], timeout: float, suffix: str) -> list[dict]:
+def _probe_in(docker: Docker, network: str, requests: list[dict], timeout: float, suffix: str,
+              *, remaining: float | None = None) -> list[dict]:
+    process_timeout = timeout * len(requests) + 30
     res = docker.run_once(
-        PYTHON_IMAGE, suffix, network=network, timeout=timeout * len(requests) + 30,
+        PYTHON_IMAGE, suffix, network=network,
+        timeout=min(process_timeout, remaining) if remaining is not None else process_timeout,
         mounts=[Mount(PROBE_SCRIPT, "/probe/http_probe.py")], command=["python", "/probe/http_probe.py"],
         input=json.dumps({"timeout": timeout, "requests": requests}).encode(),
     )
@@ -59,12 +62,18 @@ def _probe_in(docker: Docker, network: str, requests: list[dict], timeout: float
 def _wait(fn, what: str, deadline_s: float = 30, interval: float = 0.5, alive=None) -> float:
     started = time.monotonic()
     end = started + deadline_s
-    while time.monotonic() < end:
-        if fn():
-            return time.monotonic() - started
-        if alive is not None and not alive():
+    while (remaining := end - time.monotonic()) > 0:
+        ready = fn(remaining)
+        now = time.monotonic()
+        if now >= end:
+            break
+        if ready:
+            return now - started
+        if alive is not None and not alive(end - now):
             raise DockerError(f"lab: {what} exited before becoming ready")
-        time.sleep(interval)
+        remaining = end - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(interval, remaining))
     raise DockerError(f"lab: {what} not ready after {deadline_s}s")
 
 
@@ -238,12 +247,12 @@ def _up(docker: Docker, topology: str, run_dir: Path, allowed_key: str | None = 
     provider = None if engine == 'stub' else get_provider(engine)
     if provider is not None and (not provider.managed_available or not vllm):
         raise ValueError('ENGINE_MANAGED_LAUNCH_UNSUPPORTED:' + engine)
+    ready_timeout = generation_readiness.startup_timeout(vllm) if provider else 30.0
     generation_profile = provider.generation_profile(vllm or {}) if provider else generation_readiness.profile(vllm or {})
     if generation_profile is not None and (provider is None or not wait_ready):
         raise ValueError("generation readiness requires a managed engine with wait_ready enabled")
     run_dir.mkdir(parents=True, exist_ok=True)
     images = pull_images(docker)
-    ready_timeout = float(vllm.get("ready_timeout", 600)) if provider else 30.0
 
     publish = [ENGINE_PORT] if topology == "exposed" else []
     if topology == "exposed":
@@ -267,17 +276,18 @@ def _up(docker: Docker, topology: str, run_dir: Path, allowed_key: str | None = 
     )
     gateway_ip = docker.ip(gateway, external_net, timeout=T)
     gw_host_port = docker.published_port(gateway, GATEWAY_PORT, timeout=T)
-    _wait(lambda: probe({"method": "GET", "url": f"http://127.0.0.1:{gw_host_port}/health"}, 2)["outcome"] == 401, "gateway")
+    _wait(lambda left: probe({"method": "GET", "url": f"http://127.0.0.1:{gw_host_port}/health"},
+                             min(2, left))["outcome"] == 401, "gateway")
 
     engine_url = f"http://{engine_ip}:{ENGINE_PORT}"
     ready_seconds = None
     version = None
     if wait_ready:
         ready_seconds = _wait(
-            lambda: _probe_in(docker, trusted_net, [{"id": "ready", "method": "GET", "url": f"{engine_url}/health"}],
-                              2, "ready-engine")[0]["outcome"] == 200,
+            lambda left: _probe_in(docker, trusted_net, [{"id": "ready", "method": "GET", "url": f"{engine_url}/health"}],
+                              min(2, left), "ready-engine", remaining=left)[0]["outcome"] == 200,
             f"{engine} engine", deadline_s=ready_timeout, interval=2 if provider else 0.5,
-            alive=lambda: docker.is_running(engine_name, timeout=T),
+            alive=lambda left: docker.is_running(engine_name, timeout=min(T, left)),
         )
         if provider is not None:
             request = provider.version_request(engine_url)

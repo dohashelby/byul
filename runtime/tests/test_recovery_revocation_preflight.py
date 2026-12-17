@@ -127,3 +127,22 @@ def test_gateway_mode_binds_actual_config_path(approved, tmp_path, capsys, monke
     config.write_text('revocations_path = "/tmp/other/revocations.json"\n')
     assert preflight.main(base) == 1
     assert json.loads(capsys.readouterr().out)["code"] == "INVALID_REVOCATIONS_PATH"
+
+
+def test_configured_runtime_uid_requires_matching_file_group_and_nonroot_caller(approved, monkeypatch):
+    path, digest = approved
+    monkeypatch.setattr(preflight.os, "geteuid", lambda: 24000)
+    monkeypatch.setattr(preflight.os, "getegid", lambda: 24000)
+    assert preflight.check(path, digest, 24000) == ("UNSAFE_BUNDLE_DIRECTORY", None)
+    previous = os.fstat
+
+    def approved_group(fd):
+        info = previous(fd)
+        info.st_gid = 24000
+        return info
+
+    monkeypatch.setattr(preflight.os, "fstat", approved_group)
+    assert preflight.check(path, digest, 24000) == ("OK", digest)
+    monkeypatch.setattr(preflight.os, "geteuid", lambda: 0)
+    monkeypatch.setattr(preflight.os, "getegid", lambda: 0)
+    assert preflight.check(path, digest, 0) == ("WRONG_GATEWAY_IDENTITY", None)

@@ -211,5 +211,46 @@ class RouteTests(unittest.TestCase):
             self.assertEqual(json.loads(body)["state"], "ok")
 
 
+def test_gateway_gpu_read_rejects_samples_before_the_confirmed_instance(tmp_path):
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from serving_runtime.gateway.gateway_status import GatewayStatus
+    from serving_runtime.target.target import TargetRegistry, load_target
+
+    now = datetime.now(timezone.utc)
+    first_at, replacement_at, confirmed_again = (
+        (now - timedelta(seconds=delay)).isoformat() for delay in (20, 10, 6)
+    )
+    tracker = TargetRegistry(load_target(None), data_dir=tmp_path, observation_session_id="fixture-session")
+    path = tmp_path / "gpu.json"
+    gateway = SimpleNamespace(_target=tracker, config=SimpleNamespace(gpu_state_path=path))
+
+    def write_sample(secs, usage, memory):
+        value = gpu_status.collect(runner(L4), "/x")
+        value["collected_at"] = (now - timedelta(seconds=secs)).isoformat()
+        value["gpus"][0].update(utilization_percent=usage, memory_used_mib=memory)
+        path.write_text(json.dumps(value))
+
+    with patch("serving_runtime.target.target._utc_now", side_effect=[first_at, replacement_at, confirmed_again]):
+        tracker.observe_kubernetes({"state": "ok", "instance": {"instance_id": "fixture-pod-a"}}, None)
+        write_sample(12, 37, 100)
+        old = GatewayStatus.gpu_status(gateway)
+        assert old["scope_started_at"] == first_at and old["gpus"][0]["utilization_percent"] == 37
+        tracker.observe_kubernetes({"state": "ok", "instance": {"instance_id": "fixture-pod-b"}}, None)
+        rejected = GatewayStatus.gpu_status(gateway)
+        assert rejected["scope_started_at"] == replacement_at
+        assert (rejected["state"], rejected["fresh"], rejected["reason"], rejected["gpus"]) == (
+            "stale", False, "BEFORE_INSTANCE", [])
+        tracker.observe_kubernetes({"state": "ok", "instance": {"instance_id": "fixture-pod-b"}}, None)
+        write_sample(8, 0, 0)
+        current = GatewayStatus.gpu_status(gateway)
+        assert current["scope_started_at"] == replacement_at
+        observed = tracker.status(policy_target_id=None, backend_kind="vllm", engine_info=None, kubernetes=None)["instance"]
+        assert observed["scope_started_at"] == current["scope_started_at"]
+        assert observed["observed_at"] == confirmed_again != replacement_at
+        assert current["fresh"] and current["gpus"][0]["utilization_percent"] == current["gpus"][0]["memory_used_mib"] == 0
+        assert "fixture-pod" not in json.dumps(current)
+
 if __name__ == "__main__":
     unittest.main()

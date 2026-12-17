@@ -243,6 +243,8 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
         )
         if (
             str(result.verdicts.security) != "PASS"
+            # binary-v3 also returns PASS for unproven checks and non-HIGH violations.
+            or result.security_reason_tags
             or result.missing_observations
             or result.exception is not None
             or str(result.verification_level) != "MEASURED"
@@ -256,6 +258,9 @@ def verify_deployment_guard(bundle: VerifiedPolicyBundle, guard_path: str, *, no
             or evidence.normal_control.succeeded is not True
         ):
             raise ValueError(f"{framework_id}: required measured security PASS unavailable")
+        for axis in ("functional", "performance"):
+            if str(getattr(result.verdicts, axis)) == "FAIL":
+                raise ValueError(f"{framework_id}: required {axis} verdict is FAIL")
         started, finished = evidence.execution.started_at, evidence.execution.finished_at
         if (
             started is None

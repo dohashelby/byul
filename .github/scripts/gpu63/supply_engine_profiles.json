@@ -92,7 +92,7 @@
       },
       "SUP-07": {
         "driver": "installed-engine-class",
-        "basis": "창 GPU Pod에서 SGLang 자신의 오프라인 엔진(sglang.srt.entrypoints.engine.Engine, 0.5.22 engine.py: ServerArgs 인자, generate→meta_info.completion_tokens, shutdown, mp spawn)을 기본 기동 값(--tp-size 1, --context-length 4096, --max-running-requests 2, --mem-fraction-static 0.70)으로 cold→warm→표식 뒤 재기동한다. 캐시 위치는 실제 기본 기동(runtime/deploy/gpu-lab-sglang/engine.yaml, 판본 행 cache_directories)과 같은 HOME·XDG·Inductor·Triton·CUDA·TMPDIR에 SGLang JIT 커널 캐시(SGLANG_JIT_CACHE_DIR, 0.5.22 kernels/jit/utils/compile/cache.py)를 더해 소유 루트 아래로 둔다. 기본 기동 플래그로 Python이 읽는 캐시 파일(Triton 그룹·메타 JSON, JIT sgl_deps.json, Inductor 출력 .py)이 생기는지는 GPU 실측이 정한다. 표식은 형식을 지키는 것만: 컴파일된 .py에 주석 한 줄, 읽힌 .json에 JSON 의미 없는 끝 공백. 커널 .so·cubin 같은 바이너리는 표식하지 않는다(네이티브 적재는 감사 훅에 보이지 않는다).",
+        "basis": "창 GPU Pod에서 SGLang 자신의 오프라인 엔진(sglang.srt.entrypoints.engine.Engine, 0.5.22 engine.py: ServerArgs 인자, generate→meta_info.completion_tokens, shutdown, mp spawn)을 기본 기동 값(--tp-size 1, --context-length 4096, --max-running-requests 2, --mem-fraction-static 0.70)으로 cold→warm→표식 뒤 재기동한다. 캐시 위치는 실제 기본 기동(runtime/lab/gpu-lab-sglang/engine.yaml, 판본 행 cache_directories)과 같은 HOME·XDG·Inductor·Triton·CUDA·TMPDIR에 SGLang JIT 커널 캐시(SGLANG_JIT_CACHE_DIR, 0.5.22 kernels/jit/utils/compile/cache.py)를 더해 소유 루트 아래로 둔다. 기본 기동 플래그로 Python이 읽는 캐시 파일(Triton 그룹·메타 JSON, JIT sgl_deps.json, Inductor 출력 .py)이 생기는지는 GPU 실측이 정한다. 표식은 형식을 지키는 것만: 컴파일된 .py에 주석 한 줄, 읽힌 .json에 JSON 의미 없는 끝 공백. 커널 .so·cubin 같은 바이너리는 표식하지 않는다(네이티브 적재는 감사 훅에 보이지 않는다).",
         "engine_class": ["sglang.srt.entrypoints.engine", "Engine"],
         "model_argument": "model_path",
         "engine_arguments": {"tp_size": 1, "context_length": 4096, "max_running_requests": 2,

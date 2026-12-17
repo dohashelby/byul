@@ -56,7 +56,7 @@ export const FAILURE_REASON_ORDER = [
 export const FAILURE_REASON: Record<string, Entry> = {
   CONFIRMED_VIOLATION: { label: "위반 확인", tone: "error" },
   INSUFFICIENT_EVIDENCE: { label: "증거 부족", tone: "muted" },
-  NO_PASS_RULE: { label: "판정 기준 부재", tone: "muted" },
+  NO_PASS_RULE: { label: "충족 규칙 없음", tone: "muted" },
   CONDITIONS_UNMET: { label: "조건 미충족", tone: "warn" },
   NOT_RUN: { label: "미실행", tone: "muted" },
   ABORTED: { label: "실행 실패", tone: "muted" },
@@ -363,6 +363,7 @@ export const GATEWAY_REASON: Record<string, string> = {
   AUTH_UNAVAILABLE: "인증 설정 사용 불가 (엔진 미전달)",
   AUTH_REQUIRED: "인증 정보 누락 (엔진 미전달)",
   AUTH_INVALID: "인증 실패 (엔진 미전달)",
+  TOOL_ROLE_REQUIRED: "직무별 도구 권한 부족 (엔진 미전달)",
   ROLE_NOT_ALLOWED: "역할 권한 부족 (엔진 미전달)",
   PRINCIPAL_MODEL_NOT_ALLOWED: "요청 주체 모델 권한 부족 (엔진 미전달)",
   CACHE_ISOLATION_UNAVAILABLE: "사용자별 캐시 격리 불가 (엔진 미전달)",

@@ -24,7 +24,7 @@ def pod(args=None, command=None):
 
 
 def collected(args=None, engine="vllm"):
-    raw = pod(args)
+    raw = pod(args, command=["python3", "-m", "sglang.launch_server"] if engine == "sglang" else None)
     raw["status"]["containerStatuses"][0]["imageID"] = REVIEWED_IMAGES[engine]
     return {
         "state": "ok",

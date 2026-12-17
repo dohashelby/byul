@@ -1,4 +1,4 @@
-"""Engine-node agent (deploy/gpu-lab-split/engine-agent): offline render checks.
+"""Engine-node agent (lab/gpu-lab-split/engine-agent): offline render checks.
 
 The agent is a read-only window onto a few engine-node files. These tests render
 the manifests and check that it lands only on engine nodes, mounts nothing
@@ -17,8 +17,8 @@ from tools import node_agent_assets as asset_tool
 from tools import node_agent_reader as reader
 
 ROOT = Path(__file__).resolve().parents[1]
-BASE = ROOT / "deploy/gpu-lab"
-AGENT = ROOT / "deploy/gpu-lab-split/engine-agent"
+BASE = ROOT / "lab/gpu-lab"
+AGENT = ROOT / "lab/gpu-lab-split/engine-agent"
 CONTROL_LABEL = "byul.io/role"
 ENGINE_LABEL = "byul.io/engine-node"
 CODE_ROOT = "/opt/byul/runtime"
@@ -121,16 +121,10 @@ def test_reader_script_is_started_from_the_read_only_code_mount(pod):
     assert (ROOT / "tools/node_agent_reader.py").is_file()
 
 
-@pytest.mark.xfail(
-    "sys.platform == 'linux'",
-    reason='Restricted split agent now shares only GID 10010',
-    raises=pytest.RaisesExc(AssertionError, match=r'\[10010\] == \[10000, 10010\]'),
-    strict=False,
-)
-def test_restricted_security_profile_with_the_gateways_read_groups(pod):
+def test_restricted_security_profile_uses_only_the_observation_read_group(pod):
     context, container = pod["securityContext"], pod["containers"][0]
     assert context["runAsNonRoot"] is True and context["runAsUser"] == context["runAsGroup"] == 10005
-    assert sorted(context["supplementalGroups"]) == [10000, 10010]
+    assert context["supplementalGroups"] == [10010]
     assert context["seccompProfile"] == {"type": "RuntimeDefault"}
     assert container["securityContext"] == {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True, "capabilities": {"drop": ["ALL"]}}
     assert pod["automountServiceAccountToken"] is False
@@ -175,5 +169,5 @@ def test_labels_tie_the_pods_to_the_policies(documents, pod):
 
 
 def test_the_minimum_path_overlay_does_not_include_the_agent():
-    names = {d["metadata"]["name"] for d in render(ROOT / "deploy/gpu-lab-split")}
+    names = {d["metadata"]["name"] for d in render(ROOT / "lab/gpu-lab-split")}
     assert "byul-node-agent" not in names and "node-agent" not in names

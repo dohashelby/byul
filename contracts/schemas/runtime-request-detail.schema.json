@@ -14,7 +14,9 @@
         "tier": { "enum": ["plugin_matched", "plugin_candidates", "time_window_only", "insufficient_coverage"] },
         "reason": {
           "enum": ["batch_scope", "degraded_coverage", "slot_overflow", "slot_copy_predates_event",
-                   "relay_gap_overlap", "event_before_oldest_audit_record"]
+                   "relay_gap_overlap", "event_before_oldest_audit_record", "conflicting_audit_ids",
+                   "unresolved_audit", "non_request_scope", "multiple_requests", "duplicate_candidate",
+                   "incomplete_batch"]
         },
         "plugin_match": {
           "anyOf": [{ "$ref": "#/$defs/plugin_attribution_match" }, { "type": "null" }]
@@ -81,6 +83,8 @@
         "source": { "enum": ["sys_audit", "sync_stage_slot"] },
         "audit_event": { "type": ["string", "null"] },
         "stage": { "type": ["string", "null"] },
+        "stage_id": { "type": "integer", "minimum": 1 },
+        "batch_tick": { "type": "integer", "minimum": 1 },
         "slot_state": { "const": "entered" },
         "pid": { "type": ["integer", "null"] },
         "tid": { "type": ["integer", "null"] },
@@ -167,6 +171,21 @@
         "model": { "type": ["string", "null"] },
         "max_tokens": { "type": ["integer", "null"] },
         "n": { "type": ["integer", "null"] },
+        "kv_prefix_reuse_reason": {
+          "description": "KV 전체 계측 또는 일부 생산자 출처를 확인하지 못한 사유.",
+          "enum": ["audit_not_configured", "request_window_incomplete", "request_records_ambiguous", "request_context_unverified", "audit_window_incomplete", "audit_record_missing", "audit_records_ambiguous", "audit_context_mismatch", "audit_hits_invalid_or_clipped", "producer_unverified", "audit_read_failed"]
+        },
+        "kv_prefix_reuse": {
+          "description": "vLLM이 이 요청에서 관측한 재사용 블록 수. 항목이 없으면 계측 미확인.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["same_principal_blocks", "cross_principal_blocks", "source_unknown_blocks"],
+          "properties": {
+            "same_principal_blocks": { "type": "integer", "minimum": 0 },
+            "cross_principal_blocks": { "type": "integer", "minimum": 0 },
+            "source_unknown_blocks": { "type": "integer", "minimum": 0 }
+          }
+        },
         "cache_isolation": {
           "description": "요청에 적용된 사용자별 prefix cache 분리 상태. applied가 null이면 구형 runtime 또는 확인할 수 없는 형식이다.",
           "type": "object",
@@ -284,6 +303,7 @@
       "properties": {
         "state": { "type": ["string", "null"] },
         "principal_id": { "type": ["string", "null"] },
+        "group_id": { "type": ["string", "null"], "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$" },
         "roles": { "type": "array", "items": { "type": "string" } }
       }
     },

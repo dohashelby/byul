@@ -48,8 +48,8 @@ def load_tokens(raw: str) -> tuple[dict, ...]:
         if (not isinstance(item, dict) or set(item) - {"id", "role", "server", "sha256"}
                 or not re.fullmatch(ID, item.get("id", ""))
                 or not re.fullmatch(SHA, item.get("sha256", ""))
-                or item.get("role") not in {"viewer", "runtime_operator", "approver", "agent"}
-                or (item["role"] == "agent" and not re.fullmatch(ID, item.get("server", "")))
+                or item.get("role") not in {"viewer", "runtime_operator", "approver", "agent", "gateway"}
+                or (item["role"] in {"agent", "gateway"} and not re.fullmatch(ID, item.get("server", "")))
                 or item["id"] in ids or item["sha256"] in hashes):
             raise ValueError("invalid operation token configuration")
         ids.add(item["id"])

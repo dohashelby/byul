@@ -39,9 +39,14 @@ def build_wheel(
     dist_dir: Path,
     dist_info_dir: Path | None = None,
 ) -> tuple[Path, str]:
-    meta = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))["project"]
+    config = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    meta = config["project"]
     name = str(meta["name"])
     norm_name = name.replace("-", "_")
+    include = config.get("tool", {}).get("setuptools", {}).get("packages", {}).get("find", {}).get("include", [])
+    roots = {pattern.removesuffix("*").split(".")[0] for pattern in include} or {norm_name}
+    if src_pkg_dir.name not in roots or not (src_pkg_dir / "__init__.py").is_file():
+        raise ValueError(f"--src must point to a declared package directory: {sorted(roots)}")
     version = str(meta["version"])
     dist_info_name = f"{norm_name}-{version}.dist-info"
 

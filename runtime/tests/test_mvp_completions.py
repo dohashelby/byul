@@ -4,12 +4,14 @@ from contextlib import closing
 import json
 from pathlib import Path
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from serving_runtime.gateway.app import GatewayApp
+from serving_runtime.gateway.request_records import RequestRecords
 from serving_runtime.gateway.auth import token_digest
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.mock_engine import MockEngine
@@ -103,12 +105,38 @@ class CompletionRouteTests(unittest.TestCase):
         return records
 
     def test_success_and_route_record_without_prompt_text(self) -> None:
-        status, _, body = self.post(self.body())
+        marker = "PRIVATE_COMPLETION_PROMPT_6b8f3ca9"
+        # Receiving the HTTP body may precede the final audit append.
+        saved = threading.Event()
+        append = RequestRecords.append
+
+        def capture_final(store, row):
+            ok = append(store, row)
+            if ok and row["phase"] == "final":
+                saved.set()
+            return ok
+
+        with patch.object(RequestRecords, "append", capture_final):
+            status, headers, body = self.post(self.body(prompt=marker))
+            self.assertTrue(saved.wait(2), "Missing final completion audit record")
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(body)["object"], "text_completion")
-        final = self.records()[-1]
+        records = self.records()
+        finals = [r for r in records if r["phase"] == "final" and r["request_id"] == headers["X-Request-ID"]]
+        self.assertEqual(len(finals), 1)
+        final = finals[0]
         self.assertEqual(final["route"], "POST /v1/completions")
-        self.assertNotIn("prompt", json.dumps(final))
+        self.assertNotIn(marker, json.dumps(records))
+        pending = list(records)
+        while pending:
+            value = pending.pop()
+            if isinstance(value, dict):
+                self.assertTrue({"prompt", "prompt_text", "input_text", "messages"}.isdisjoint(value))
+                pending.extend(value.values())
+            elif isinstance(value, list):
+                pending.extend(value)
+        self.assertEqual(final["delivery"]["token_usage"]["prompt_tokens"],
+                         json.loads(body)["usage"]["prompt_tokens"])
         self.assertEqual(self.engine.receipts[-1]["route"], "POST /v1/completions")
 
     def test_mock_completion_shape_matches_vllm_contract(self) -> None:
@@ -165,7 +193,7 @@ class CompletionRouteTests(unittest.TestCase):
         self.assertEqual(json.loads(body)["error"]["code"], "ENGINE_BAD_RESPONSE")
 
         with patch(
-            "serving_runtime.gateway.relay._completion_choices",
+            "serving_runtime.gateway.stream_delivery._completion_choices",
             return_value=False,
         ):
             status, _, body = self.post(self.body(stream=True))

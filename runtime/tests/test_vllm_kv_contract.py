@@ -6,7 +6,8 @@ from types import SimpleNamespace
 import pytest
 
 from serving_runtime.audit_plugin.kv_contract import check_kv_signatures, load_kv_contract
-from serving_runtime.audit_plugin.kv_prefix import _install_safely, install_prefix_audit
+from serving_runtime.audit_plugin.kv_observation import install_kv_safely
+from serving_runtime.audit_plugin.kv_prefix import install_prefix_audit
 
 
 def test_installed_vllm_034_signatures():
@@ -33,13 +34,21 @@ def test_signature_mismatch_leaves_engine_methods_unwrapped(monkeypatch):
 
     monkeypatch.setattr(kv_contract, "load_kv_contract", changed_contract)
     writer = SimpleNamespace()
-    assert _install_safely(writer, install_prefix_audit, {}, writer) is None
+    assert install_kv_safely(writer, install_prefix_audit, {}, writer) is None
     assert writer.kv_hook_install_errors == 1
     assert ChangedScheduler.schedule is original
     assert ChangedScheduler().schedule() == "engine still runs"
 
 
 def test_downloaded_wheel_signatures_and_calls():
+    _check_wheel("BYUL_VLLM_KV_WHEEL", "7d96231fc141ad4b3a441292b77362b285b335ca7d1b0e2ab441d4ebde82f405")
+
+
+def test_x86_64_wheel_signatures_and_calls():
+    _check_wheel("BYUL_VLLM_034_WHEEL", "79ca4b3cd74aec08c4bf476bdf0cb15735b605ae5368526a2faae1e30f044ca2")
+
+
+def _check_wheel(variable, digest):
     import ast
     import hashlib
     import os
@@ -47,13 +56,11 @@ def test_downloaded_wheel_signatures_and_calls():
 
     from serving_runtime.audit_plugin.kv_contract import MANAGER, POOL, SCHEDULER
 
-    path = os.environ.get("BYUL_VLLM_KV_WHEEL")
+    path = os.environ.get(variable)
     if not path:
-        pytest.skip("official Linux wheel path has not been supplied")
+        pytest.skip(f"{variable} not supplied")
     with open(path, "rb") as wheel_file:
-        assert hashlib.file_digest(wheel_file, "sha256").hexdigest() == (
-            "7d96231fc141ad4b3a441292b77362b285b335ca7d1b0e2ab441d4ebde82f405"
-        )
+        assert hashlib.file_digest(wheel_file, "sha256").hexdigest() == digest
     with ZipFile(path) as wheel:
         def source(name):
             return ast.parse(wheel.read("vllm/v1/" + name + ".py"))

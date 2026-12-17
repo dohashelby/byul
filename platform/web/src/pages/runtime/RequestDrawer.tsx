@@ -17,6 +17,7 @@ import { CopyValue, Time } from "../../components/Value";
 import { AUTH_RESULT, BACKEND_RECEIPT, CONTEXT_RESULT, ENGINE_LIVE, EXTRA_FIELD_MODE, REQUEST_RESULT, TIMELINE_PHASE, label } from "../../lib/labels";
 import { ScopeBadges, formatTime, rt } from "./parts";
 import { measuredSchedulerTermination, nativeTermination } from "../../lib/nativeTermination";
+import { kvReuseReason } from "../../lib/kvReuse";
 import { attributionCountsText, attributionReason, attributionVerdict, candidateLabel } from "../../lib/tetragonAttribution";
 
 type Row = [string, ReactNode, { mono?: boolean; problem?: boolean }?];
@@ -37,7 +38,9 @@ function Kv({ rows }: { rows: Row[] }) {
 function authText(d: RuntimeRequestDetail): string | null {
   if (!d.auth.state) return null;
   const l = AUTH_RESULT[d.auth.state] ?? d.auth.state;
-  return d.auth.principal_id ? `${l} · ${d.auth.principal_id} (${d.auth.roles.join(", ") || "역할 없음"})` : l;
+  if (!d.auth.principal_id) return l;
+  const account = `${l} · ${d.auth.principal_id} (${d.auth.roles.join(", ") || "역할 없음"})`;
+  return d.auth.group_id ? `${account} · 요청 당시 그룹 ${d.auth.group_id}` : account;
 }
 
 export function NativeTerminationDetail({ d }: { d: RuntimeRequestDetail }) {
@@ -111,11 +114,24 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
         const matches = evidence?.plugin_matches ?? [];
         const count = evidence?.tier === "plugin_candidates" ? matches.length : event.candidate_count;
         const limited = event.counts?.limited_to_read_window ?? attribution.gateway_window !== "read";
+        const match = evidence?.tier === "plugin_matched" ? evidence.plugin_match : null;
+        const action = match?.request_id === d.request_id && match.source === "sys_audit"
+          && matches.length === 1 && matches[0].request_id === d.request_id
+          && matches[0].audit_event === match.audit_event && matches[0].source === match.source
+          ? match.audit_event === "byul.file.read" ? "파일 읽기"
+            : match.audit_event === "byul.file.write" ? "파일 쓰기"
+            : match.audit_event === "subprocess.Popen" ? "프로세스 실행" : null
+          : null;
+        const local = matches.find(row => row.request_id === d.request_id);
         const matchedElsewhere = matches.length > 0 && !matches.some((match) => match.request_id === d.request_id);
         return <li key={event.event_id}>
           <Link to={`/runtime/events?sel=${encodeURIComponent(event.event_id)}`}>사건 기록</Link>
           {" · "}{formatTime(event.observed_at)} · 실행 주체 확인{" "}
           {verdict && <span>{matchedElsewhere && "다른 요청 귀속 "}<AttributionBadge state={verdict.state} /></span>}
+          {action && <span> · 감사 기록과 일치한 동작 · {action}</span>}
+          {local?.stage && <span> · 실행 단계 {local.stage}</span>}
+          {local?.stage_id && <span> · 단계 번호 {local.stage_id}</span>}
+          {local?.batch_tick && <span> · 프로세스 내 배치 번호 {local.batch_tick}</span>}
           {verdict?.timeWindowOnly && " · 시간창만 비교"}
           {verdict?.state === "candidate" && ` · ${candidateLabel(count, limited)}`}
           {evidence?.reason && <p className="small muted">{attributionReason(evidence.reason)}</p>}
@@ -129,6 +145,8 @@ function RequestEvidenceSummary({ d }: { d: RuntimeRequestDetail }) {
 function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canExport: boolean; recordedAt?: string | null }) {
   const ctx = d.request.context;
   const pod = canExport ? d.delivery.backend_pod : undefined;
+  const authenticated = canExport && d.auth.state === "authenticated" && !!d.auth.principal_id;
+  const reuse = authenticated ? d.request.kv_prefix_reuse : undefined;
   const response = (value: string | null | undefined) => value == null ? null : ({
     completed: "응답 완료", started: "응답 시작", none: "없음", not_sent: "없음",
     client_disconnected: "클라이언트 연결 끊김", CLIENT_DISCONNECTED: "클라이언트 연결 끊김",
@@ -183,7 +201,7 @@ function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canEx
             ["최대 출력 토큰", d.request.max_tokens], ["응답 개수", d.request.n],
             ["캐시 분리", d.request.cache_isolation.applied === true ? "적용" : d.request.cache_isolation.applied === false ? "미적용" : "모름"],
             ["추가 필드", d.request.extra_fields.length ? d.request.extra_fields.map((x) => `${x.name}(${label(EXTRA_FIELD_MODE, x.mode)})`).join(", ") : null],
-            ["요청 주체", authText(d)],
+            ["요청 주체", canExport && d.backend_kind !== "vllm" ? authText(d) : null],
             ["컨텍스트 길이 검사", ctx ? `${label(CONTEXT_RESULT, ctx.result)} · 입력 ${ctx.input_tokens ?? "–"}토큰 / 한도 ${ctx.limit ?? "–"}` : "설정 안 됨"],
             ["정책", `${d.policy.policy_id ?? "–"} · 버전 ${d.policy.policy_version ?? "–"}`],
             ["프로필", d.policy.profile === "zeroday-lab" ? "시험 전용" : d.policy.profile, { problem: d.policy.profile === "zeroday-lab" }],
@@ -192,6 +210,16 @@ function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canEx
           ]} />
         </div>
       </details>
+      {canExport && d.backend_kind === "vllm" && <section aria-label="vLLM KV 출처 계측">
+        <strong>vLLM KV 출처 계측</strong>
+        <Kv rows={[["요청 주체", authenticated ? authText(d) : "인증 계정 미확인"]]} />
+        {reuse ? <Kv rows={[
+          ["자기 계정에서 재사용", `${reuse.same_principal_blocks}블록`],
+          ["다른 계정에서 재사용", `${reuse.cross_principal_blocks}블록`],
+          ["출처 미확인", `${reuse.source_unknown_blocks}블록`],
+        ]} /> : <p>이 요청의 재사용 블록 수는 확인되지 않았습니다.</p>}
+        {kvReuseReason(d.request.kv_prefix_reuse_reason) && <p role="status">{kvReuseReason(d.request.kv_prefix_reuse_reason)}</p>}
+      </section>}
       <details>
         <summary>전달·응답 기록</summary>
         <div className="stack" style={{ paddingTop: 12 }}>
@@ -247,7 +275,7 @@ export function RequestDrawer({ id, onClose }: { id: string; onClose: () => void
   }
   const res = q.data;
   const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
-  const hasDetails = exporter && res.detail_level !== "summary";
+  const hasDetails = exporter && res.detail_level !== "summary" && res.can_export_evidence !== false;
   const evidence = hasDetails ? res.evidence ?? [] : [];
   return (
     <div className={`${runtimeUi.surface} ${runtimeUi.drawer}`}><DetailPanel inline

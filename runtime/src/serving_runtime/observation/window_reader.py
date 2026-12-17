@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 import json
@@ -12,12 +13,14 @@ from pathlib import Path
 import re
 from typing import Any
 
-from serving_runtime.common.request_ids import sglang_rid_from_gateway_final
+from serving_runtime.observation.gateway_candidates import accumulate_gateway_candidate, gateway_candidate_rows
 from serving_runtime.observation.audit_time_index import AUDIT_TIME_FIELDS, overlap_ranges
 from serving_runtime.observation.audit_health import AUDIT_SPAN_LOSS_KIND, audit_drop_coverage
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.observation.observation_time_index import database_path, indexed_window
-from serving_runtime.observation.relay_gaps import RELAY_GAPS_FILENAME, read_relay_gap_coverage
+from serving_runtime.observation.relay_gaps import read_relay_gap_coverage
+from serving_runtime.observation.journal_segments import discover_journal_streams
+from serving_runtime.observation.store import JsonlStore
 
 
 DEFAULT_MAX_READ_BYTES = 128 * 1024 * 1024
@@ -69,7 +72,6 @@ def resolve_gateway_margin_s(
                     if parsed is not None:
                         return parsed
     return DEFAULT_GATEWAY_MARGIN_S
-_ROTATED_SUFFIX_RE = re.compile(r"^(.+\.jsonl)(?:\.(?:(segment)-(\d+)(?:\.(\d+))?|(\d+)))?$")
 _ENGINE_TIME_FIELDS = AUDIT_TIME_FIELDS
 _GATEWAY_TIME_FIELDS = ("recorded_at",)
 _OBS_TIME_FIELDS = ("observed_at", "recorded_at", "time")
@@ -91,53 +93,6 @@ def _parse_iso_bytes(raw: bytes, state: dict[str, Any]) -> datetime | None:
 def _compile_time_regex(time_fields: tuple[str, ...]) -> re.Pattern[bytes]:
     joined = b"|".join(re.escape(field.encode("ascii")) for field in time_fields)
     return re.compile(rb'"(?:' + joined + rb')"\s*:\s*"([^"]+)"')
-
-
-def _discover_streams(
-    target: Path,
-    *,
-    rotation_pattern: re.Pattern[str] = _ROTATED_SUFFIX_RE,
-) -> list[list[Path]]:
-    """Group live .jsonl and rotated/segment files per stream, newest first."""
-    groups: dict[str, list[tuple[int, Path]]] = {}
-    if not target.exists():
-        return []
-    if target.is_file():
-        candidates = [target]
-        prefix = f"{target.name}."
-        for sibling in target.parent.iterdir():
-            if sibling.is_file() and sibling.name.startswith(prefix):
-                candidates.append(sibling)
-    elif target.is_dir():
-        candidates = [child for child in target.iterdir() if child.is_file()]
-    else:
-        return []
-
-    for path in candidates:
-        if path.name in {RELAY_GAPS_FILENAME, "relay-provenance.jsonl"}:
-            continue
-        match = rotation_pattern.match(path.name)
-        if not match:
-            continue
-        base_name = match.group(1)
-        ngroups = len(match.groups())
-        if ngroups >= 5 and match.group(2) == "segment":
-            seg_num = int(match.group(3))
-            sub_num = int(match.group(4)) if match.group(4) is not None else 0
-            sort_key = (2, -seg_num, -sub_num)
-        elif ngroups >= 5 and match.group(5) is not None:
-            sort_key = (1, int(match.group(5)), 0)
-        elif ngroups >= 2 and match.group(2) is not None and match.group(2).isdigit():
-            sort_key = (1, int(match.group(2)), 0)
-        else:
-            sort_key = (0, 0, 0)
-        groups.setdefault(base_name, []).append((sort_key, path))
-
-    streams: list[list[Path]] = []
-    for base_name in sorted(groups):
-        ordered = [p for _, p in sorted(groups[base_name], key=lambda item: item[0])]
-        streams.append(ordered)
-    return streams
 
 
 def _extract_line_time_bounds(
@@ -239,6 +194,23 @@ def _scan_lines_reverse(
     return block_newest, block_oldest
 
 
+def _open_reverse_file(path, state, close):
+    if state["stable_snapshot"]:
+        handle, info = close.enter_context(JsonlStore(path).read_snapshot())
+        state["files_read"] += 1
+        return (handle, info) if info.st_size else None
+    info = path.stat()
+    state["files_read"] += 1
+    if not info.st_size:
+        return None
+    handle = close.enter_context(path.open("rb"))
+    opened = os.fstat(handle.fileno())
+    if (opened.st_ino, opened.st_size, opened.st_mtime_ns) != (info.st_ino, info.st_size, info.st_mtime_ns):
+        state["read_errors"] += 1
+        return None
+    return handle, opened
+
+
 def _scan_file_reverse(
     path: Path,
     *,
@@ -250,26 +222,16 @@ def _scan_file_reverse(
     state: dict[str, Any],
 ) -> bool:
     """Scan one file in reverse blocks. Return True if the stream can stop early."""
-    try:
-        info = path.stat()
-        file_size = info.st_size
-    except OSError:
-        state["read_errors"] += 1
-        return False
-    if file_size == 0:
-        state["files_read"] += 1
-        return False
-
     block_size = state["block_size"]
     file_oldest: bytes | None = None
     stop_at_lower_bound = state["stop_at_lower_bound"]
-    state["files_read"] += 1
     try:
-        with path.open("rb") as handle:
-            opened = os.fstat(handle.fileno())
-            if (opened.st_ino, opened.st_size, opened.st_mtime_ns) != (info.st_ino, file_size, info.st_mtime_ns):
-                state["read_errors"] += 1
+        with ExitStack() as close:
+            snapshot = _open_reverse_file(path, state, close)
+            if snapshot is None:
                 return False
+            handle, opened = snapshot
+            file_size = opened.st_size
             ranges = None if stop_at_lower_bound else overlap_ranges(
                 path, opened, state["exact_lower_dt"], state["exact_upper_dt"]
             )
@@ -350,7 +312,7 @@ def read_jsonl_window(
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Read JSONL records overlapping the requested window."""
     return _read_jsonl_window(
-        target, start_dt=start_dt, end_dt=end_dt, time_fields=time_fields, margin_s=margin_s,
+        target, window=(start_dt, end_dt), time_fields=time_fields, margin_s=margin_s,
         budget=_ScanBudget(max_read_bytes, block_size), row_filter=row_filter,
     )
 
@@ -358,14 +320,15 @@ def read_jsonl_window(
 def _read_jsonl_window(
     target: str | Path,
     *,
-    start_dt: datetime,
-    end_dt: datetime,
+    window: tuple[datetime, datetime],
     time_fields: tuple[str, ...],
     margin_s: float,
     budget: _ScanBudget,
     row_filter: Callable[[dict[str, Any]], bool] | None,
     merge_streams_by_time: bool = False,
+    stable_snapshot: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    start_dt, end_dt = window
     exact_lower_dt = (start_dt - timedelta(seconds=margin_s)).astimezone(timezone.utc)
     exact_upper_dt = (end_dt + timedelta(seconds=margin_s)).astimezone(timezone.utc)
     lower_dt = exact_lower_dt - timedelta(seconds=1.0)
@@ -396,9 +359,10 @@ def _read_jsonl_window(
         "exact_lower_dt": exact_lower_dt,
         "exact_upper_dt": exact_upper_dt,
         "time_fields": time_fields,
+        "stable_snapshot": stable_snapshot,
     }
     nonmonotonic = False
-    for stream in _discover_streams(target_path):
+    for stream in discover_journal_streams(target_path):
         state.pop("previous_timestamp", None)
         state.pop("nonmonotonic_timestamps", None)
         for path in stream:
@@ -420,6 +384,10 @@ def _read_jsonl_window(
     state["records"].reverse()
     if merge_streams_by_time:
         state["records"].sort(key=lambda record: record[0])
+    return [row for _, row in state["records"]], _scan_coverage(state, budget, nonmonotonic)
+
+
+def _scan_coverage(state, budget, nonmonotonic):
     oldest_b = state["oldest_b"]
     coverage = {
         "bytes_read": state["bytes_read"],
@@ -444,7 +412,7 @@ def _read_jsonl_window(
             reason for key, reason in (("byte_limit_hit", "audit_byte_limit"), ("row_limit_hit", "audit_row_limit"))
             if state[key]
         ]
-    return [row for _, row in state["records"]], coverage
+    return coverage
 
 
 def read_engine_audit_window(
@@ -464,8 +432,7 @@ def read_engine_audit_window(
         max_pages = 4 if max_read_bytes == DEFAULT_MAX_READ_BYTES else 1
     rows, coverage = _read_jsonl_window(
         engine_audit_path,
-        start_dt=start_dt,
-        end_dt=end_dt,
+        window=(start_dt, end_dt),
         time_fields=_ENGINE_TIME_FIELDS,
         margin_s=margin_s,
         budget=_ScanBudget(
@@ -498,12 +465,12 @@ def read_gateway_window(
     resolved_margin = resolve_gateway_margin_s(request_deadline_s=margin_s)
     return _read_jsonl_window(
         gateway_records_path,
-        start_dt=start_dt,
-        end_dt=end_dt,
+        window=(start_dt, end_dt),
         time_fields=_GATEWAY_TIME_FIELDS,
         margin_s=resolved_margin,
         budget=_ScanBudget(max_read_bytes, block_size, stop_at_lower_bound=False),
         row_filter=row_filter,
+        stable_snapshot=True,
     )
 
 
@@ -521,7 +488,7 @@ def read_observation_window(
     path = Path(observation_path)
     if require_index or database_path(path).exists():
         rows, coverage = [], None
-        streams = _discover_streams(path)
+        streams = discover_journal_streams(path)
         for member in [item for stream in streams for item in reversed(stream)] or [path]:
             remaining = max_read_bytes - (coverage["bytes_read"] if coverage else 0)
             events, current = indexed_window(
@@ -537,7 +504,7 @@ def read_observation_window(
                     coverage[key] |= current[key]
                 if current["index_state"] != "ready":
                     coverage["index_state"] = current["index_state"]
-        if streams != _discover_streams(path):
+        if streams != discover_journal_streams(path):
             coverage.update(truncated=True, index_state="stale")
         return rows, coverage
     return read_jsonl_window(
@@ -564,7 +531,7 @@ def make_stage_latency_filter(
     min_ns = numerator * 1_000_000 // denominator
 
     def _raw_bytes_filter(line: bytes) -> bool:
-        if b'"audit_span_loss"' in line:
+        if b'"audit_span_loss"' in line or b'"batch_window"' in line:
             return True
         if b'"stage"' not in line:
             return False
@@ -577,7 +544,7 @@ def make_stage_latency_filter(
         return elapsed_match is not None and int(elapsed_match.group(1)) >= min_ns
 
     def _keep(rec: dict[str, Any]) -> bool:
-        if rec.get("record_kind") == AUDIT_SPAN_LOSS_KIND:
+        if rec.get("record_kind") in (AUDIT_SPAN_LOSS_KIND, "batch_window"):
             return True
         if rec.get("record_kind") in ("sys_audit", "sync_stage_slot", "slot_overflow") or rec.get("stage") not in allowed_stages:
             return False
@@ -591,42 +558,6 @@ def make_stage_latency_filter(
 
     _keep._raw_bytes_filter = _raw_bytes_filter  # type: ignore[attr-defined]
     return _keep
-
-
-def _accumulate_gw_line(
-    row: dict[str, Any], ts_raw: bytes, acc: dict[str, list[Any]],
-) -> None:
-    rid = row["request_id"]
-    phase = row.get("phase")
-    upstream = row.get("upstream_request_id")
-    auth = row.get("auth") if isinstance(row.get("auth"), dict) else {}
-    principal = auth.get("principal_id") if isinstance(auth.get("principal_id"), str) else row.get("principal_id")
-    delivery = row.get("delivery") if isinstance(row.get("delivery"), dict) else {}
-    pod_info = delivery.get("backend_pod") if isinstance(delivery.get("backend_pod"), dict) else None
-    response_rid = sglang_rid_from_gateway_final(row)
-    ts_str = ts_raw.decode("ascii")
-    entry = acc.get(rid)
-    if entry is None:
-        acc[rid] = [ts_str, ts_str, upstream, principal, pod_info, phase == "final", phase == "started", response_rid]
-        return
-    entry[6] |= phase == "started"
-    if ts_str < entry[0]:
-        entry[0] = ts_str
-    if ts_str > entry[1]:
-        entry[1] = ts_str
-    if phase == "final" or not entry[5]:
-        if upstream is not None:
-            entry[2] = upstream
-        if principal is not None:
-            entry[3] = principal
-        if pod_info is not None:
-            entry[4] = pod_info
-        if phase == "final":
-            if entry[5] and response_rid != entry[7]:
-                entry[7] = None
-            elif not entry[5]:
-                entry[7] = response_rid
-            entry[5] = True
 
 
 def _scan_gw_candidates_lines(
@@ -678,7 +609,7 @@ def _scan_gw_candidates_lines(
         except (ValueError, UnicodeError, RecursionError):
             state["corrupt_lines"] += 1
             continue
-        _accumulate_gw_line(row, norm_ts, acc)
+        accumulate_gateway_candidate(row, norm_ts, acc)
     return block_newest, block_oldest
 
 
@@ -691,19 +622,12 @@ def _scan_gw_candidates_file(
     acc: dict[str, list[Any]],
     state: dict[str, Any],
 ) -> bool:
-    try:
-        file_size = path.stat().st_size
-    except OSError:
-        state["read_errors"] += 1
-        return False
-    if file_size == 0:
-        state["files_read"] += 1
-        return False
     block_size, max_read_bytes = state["block_size"], state["max_read_bytes"]
-    pos, tail, file_oldest = file_size, b"", None
-    state["files_read"] += 1
+    tail, file_oldest = b"", None
     try:
-        with path.open("rb") as handle:
+        with JsonlStore(path).read_snapshot() as (handle, info):
+            state["files_read"] += 1
+            pos = info.st_size
             while pos > 0:
                 remaining = max_read_bytes - state["bytes_read"]
                 if remaining <= 0:
@@ -741,43 +665,8 @@ def _scan_gw_candidates_file(
     return file_oldest is not None and file_oldest < lower_b and not state.get("nonmonotonic_timestamps")
 
 
-def _pod_matches(pod_filter: str | None, pod_info: dict[str, Any] | None) -> bool:
-    if not pod_filter:
-        return True
-    return isinstance(pod_info, dict) and (
-        pod_info.get("pod_name") == pod_filter or pod_info.get("pod_uid") == pod_filter
-    )
-
-
-def _build_gw_candidates_result(
-    acc: dict[str, list[Any]],
-    *,
-    gw_start_iso: str,
-    gw_end_iso: str,
-    pod: str | None,
-    state: dict[str, Any],
-) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    candidates: list[dict[str, Any]] = []
-    for rid in sorted(acc):
-        req_start, req_end, upstream, principal, pod_info, final, started, response_rid = acc[rid]
-        is_open = started and not final
-        unknown_pod = is_open and pod_info is None
-        if (req_end < gw_start_iso and not is_open) or req_start > gw_end_iso:
-            continue
-        if not unknown_pod and not _pod_matches(pod, pod_info):
-            continue
-        candidates.append(
-            {
-                "request_id": rid,
-                "upstream_request_id": upstream,
-                "principal_id": principal,
-                "pod": pod_info,
-                **({"pod_scope": "unknown"} if unknown_pod else {}),
-                "started_at": req_start,
-                "ended_at": None if is_open else req_end,
-                **({"sglang_response_rid": response_rid} if response_rid is not None else {}),
-            }
-        )
+def _build_gw_candidates_result(acc, *, gw_start_iso, gw_end_iso, pod, state):
+    candidates = gateway_candidate_rows(acc, gw_start_iso=gw_start_iso, gw_end_iso=gw_end_iso, pod=pod)
     oldest_b = state["oldest_b"]
     coverage = {
         "bytes_read": state["bytes_read"],
@@ -828,7 +717,7 @@ def read_gateway_candidates_window(
         "oldest_b": None,
     }
     nonmonotonic = False
-    for stream in _discover_streams(target_path):
+    for stream in discover_journal_streams(target_path):
         state.pop("previous_timestamp", None)
         state.pop("nonmonotonic_timestamps", None)
         for path in stream:

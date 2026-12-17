@@ -239,7 +239,9 @@ def archive_files(stream, budget: Budget):
 def document_info(item: Input):
     doc_path = item.result_doc
     if doc_path is None and not item.path.is_dir() and re.fullmatch(r"run[0-9]+", item.run):
-        matches = list((ROOT / "runtime/docs").glob(f"AWS_GPU_서버{item.run[3:]}회차_결과_*.md"))
+        pattern = f"AWS_GPU_서버{item.run[3:]}회차_결과_*.md"
+        matches = [path for folder in ("runtime/validation-reports", "runtime/docs")
+                   for path in (ROOT / folder).glob(pattern)]
         if len(matches) == 1:
             doc_path = matches[0]
     if doc_path is None:

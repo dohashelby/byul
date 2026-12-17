@@ -9,6 +9,7 @@ from typing import Any
 
 from serving_runtime.gateway.agent_audit import AuditDigestKey
 from serving_runtime.gateway.image_dimensions import image_dimensions
+from serving_runtime.gateway.image_structure import complete_image
 from serving_runtime.policy.multimodal_opening import MultimodalOpeningPolicy
 
 _IMAGE_DOMAIN = b"serving-runtime/chat-image/v1\x00"
@@ -89,6 +90,8 @@ def _summarize_image(image: _InlineImage, key: AuditDigestKey | None) -> dict[st
     width, height = dimensions
     if max(width, height) > _MAX_IMAGE_SIDE or width * height > _MAX_IMAGE_PIXELS:
         raise ImageValidationError("IMAGE_DIMENSIONS_EXCEEDED", "image dimensions exceed the Gateway limit", 413)
+    if not complete_image(decoded, image.mime):
+        raise ImageValidationError("IMAGE_CONTAINER_INVALID", "image container is incomplete or malformed")
     summary: dict[str, Any] = {"bytes": image.size}
     if key is not None and (digest := key.digest(_IMAGE_DOMAIN, decoded)) is not None:
         summary["hmac_sha256"] = digest

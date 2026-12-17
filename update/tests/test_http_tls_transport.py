@@ -15,9 +15,28 @@ import pytest
 
 from guard.executors import http_probe
 
-FIXTURES = Path(__file__).parent / "fixtures"
-CERT = FIXTURES / "http-probe-localhost-cert.pem"
-KEY = FIXTURES / "http-probe-example-key.pem"
+@pytest.fixture
+def localhost_cert(tmp_path):
+    """Generate a one-day leaf valid for the DNS name only."""
+    cert = tmp_path / "localhost.pem"
+    key = tmp_path / "localhost.key"
+    config = tmp_path / "localhost.cnf"
+    config.write_text(
+        "[req]\ndistinguished_name=dn\nprompt=no\nx509_extensions=server\n"
+        "[dn]\nCN=localhost\n[server]\nsubjectAltName=DNS:localhost\n"
+        "basicConstraints=critical,CA:FALSE\nextendedKeyUsage=serverAuth\n",
+        encoding="ascii",
+    )
+    try:
+        subprocess.run([
+            "openssl", "req", "-newkey", "rsa:2048", "-nodes", "-x509",
+            "-days", "1", "-sha256", "-config", str(config),
+            "-keyout", str(key), "-out", str(cert),
+        ], check=True, capture_output=True, timeout=15)
+        yield cert, key
+    finally:
+        key.unlink(missing_ok=True)
+        cert.unlink(missing_ok=True)
 
 
 @pytest.mark.parametrize("url,host,port,tls", [
@@ -75,7 +94,8 @@ def test_invalid_url_cannot_fall_back_to_plaintext(monkeypatch, url, mode):
 
 
 @pytest.fixture
-def tls_server():
+def tls_server(localhost_cert):
+    cert, key = localhost_cert
     requests = []
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -87,12 +107,12 @@ def tls_server():
             pass
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(CERT, KEY)  # Disposable test-only certificate/key.
+    context.load_cert_chain(cert, key)
     server.socket = context.wrap_socket(server.socket, server_side=True)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        yield server.server_port, requests
+        yield server.server_port, requests, cert
     finally:
         server.shutdown()
         server.server_close()
@@ -100,9 +120,9 @@ def tls_server():
         assert not thread.is_alive()
 
 
-def trust_test_ca(monkeypatch):
+def trust_test_leaf(monkeypatch, cert):
     original = http.client.HTTPSConnection.__init__
-    context = ssl.create_default_context(cafile=str(CERT))
+    context = ssl.create_default_context(cafile=str(cert))
     assert context.check_hostname and context.verify_mode == ssl.CERT_REQUIRED
     def initialize(self, *args, **kwargs):
         original(self, *args, **kwargs, context=context)
@@ -110,8 +130,8 @@ def trust_test_ca(monkeypatch):
 
 
 def test_verified_tls_preserves_path_status_and_keeps_key_out_of_result(monkeypatch, tls_server):
-    trust_test_ca(monkeypatch)
-    port, requests = tls_server
+    trust_test_leaf(monkeypatch, tls_server[2])
+    port, requests, _ = tls_server
     out = http_probe.probe({"url": f"https://localhost:{port}/v1/models?example=1", "want_body": True,
                             "headers": {"Authorization": "Bearer EXAMPLE_TLS_SENTINEL"}}, 3)
     assert out["outcome"] == 200 and out["phase"] == "response"
@@ -124,8 +144,8 @@ def test_verified_tls_preserves_path_status_and_keeps_key_out_of_result(monkeypa
 @pytest.mark.parametrize("failure", ["untrusted", "hostname"])
 def test_tls_verification_failure_never_sends_http_or_retries_plaintext(monkeypatch, tls_server, failure):
     if failure == "hostname":
-        trust_test_ca(monkeypatch)
-    port, requests = tls_server
+        trust_test_leaf(monkeypatch, tls_server[2])
+    port, requests, _ = tls_server
     def no_plaintext(*args, **kwargs):
         pytest.fail("TLS verification failure attempted plaintext fallback")
     monkeypatch.setattr(http_probe.http.client, "HTTPConnection", no_plaintext)
@@ -165,13 +185,13 @@ def test_https_tcp_failure_keeps_original_network_classification(monkeypatch, ex
 
 
 def test_standalone_probe_uses_tls_outside_guard_checkout(tmp_path, tls_server):
-    port, requests = tls_server
+    port, requests, _ = tls_server
     script = tmp_path / "http_probe.py"
     script.write_bytes(Path(http_probe.__file__).read_bytes())
     spec = {"requests": [{"id": "EXAMPLE", "url": f"https://localhost:{port}/v1/models"}], "timeout": 3}
     child = subprocess.run([sys.executable, "-I", str(script)], cwd=tmp_path,
         input=json.dumps(spec), capture_output=True, text=True,
-        env={**os.environ, "SSL_CERT_FILE": str(CERT.resolve())}, check=True)
+        env={**os.environ, "SSL_CERT_FILE": str(tls_server[2].resolve())}, check=True)
     (out,) = json.loads(child.stdout)
     assert out["id"] == "EXAMPLE" and out["outcome"] == 200
     assert requests == [("/v1/models", None)]

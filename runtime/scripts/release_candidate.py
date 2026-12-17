@@ -250,20 +250,83 @@ def issue_bundles(source: Path, pins: dict, destination: Path, wheel_sha: str, e
     return result
 
 
+def validate_expiry(expiry: datetime, mode: str, now: datetime) -> None:
+    if expiry.tzinfo is None or expiry <= now:
+        raise ValueError("bundle expiry must be timezone-aware and in the future")
+    if mode == "reissue-four" and expiry <= OLD_EXPIRY:
+        raise ValueError("reissue expiry must be after 2026-12-19 23:59 KST")
+
+
+def customer_bundle(source: Path, manifest_sha: str, expiry: datetime, approved_by: str,
+                    approval_ref: str, wheel_sha: str | None = None):
+    """Check the already-approved bundle without minting a new approval or report."""
+    verified = verify_policy_bundle(source)
+    if verified.sha256 != manifest_sha:
+        raise ValueError("customer manifest pin mismatch")
+    verified.require_product_gateway_profile()
+    names = {"bundle.json", "runtime-policy.json", "policy-approvals.json", "intent.json", "target.json"}
+    if (source.is_symlink() or {p.name for p in source.iterdir()} != names
+            or any(p.is_symlink() or not p.is_file() for p in source.iterdir())
+            or {entry.relative_path for entry in verified.files} != names - {"bundle.json"}):
+        raise ValueError("customer bundle must contain only the approved regular files")
+    manifest = (source / "bundle.json").read_bytes()
+    if hashlib.sha256(manifest).hexdigest() != manifest_sha:
+        raise ValueError("customer manifest changed")
+    approval = json.loads(manifest)["approval"]
+    if (approval["approved_by"] != approved_by or approval["approval_ref"] != approval_ref
+            or verified.valid_until != expiry):
+        raise ValueError("customer approval or expiry mismatch")
+    files = {entry.relative_path: entry.content for entry in verified.files}
+    target = json.loads(files["target.json"])
+    settings = target.get("launch_settings") or {}
+    if settings.get("byul_audit_lab_inject") or settings.get("byul_audit_lab_wheel_sha256"):
+        raise ValueError("LAB audit settings cannot be released")
+    expected = settings.get("byul_audit_plugin_sha256")
+    if not expected or (wheel_sha is not None and expected != wheel_sha):
+        raise ValueError("customer audit wheel binding mismatch")
+    return verified.bundle_id, {"bundle.json": manifest, **files}
+
+
+def package_customer_bundle(source: Path, manifest_sha: str, destination: Path, wheel_sha: str,
+                            expiry: datetime, approved_by: str, approval_ref: str):
+    validate_expiry(expiry, "customer-single", datetime.now(timezone.utc))
+    bundle_id, files = customer_bundle(source, manifest_sha, expiry, approved_by, approval_ref, wheel_sha)
+    directory = destination / "customer" / bundle_id
+    directory.mkdir(parents=True)
+    for name, content in files.items():
+        (directory / name).write_bytes(content)
+    packed = directory.parent / (bundle_id + ".tar.gz")
+    pack_bundle(directory, packed)
+    return [("customer", manifest_sha, digest(packed))]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("template", "approved-source", "source-pins", "output", "valid-until", "approved-by",
+    parser.add_argument("--mode", choices=("reissue-four", "customer-single"), default="reissue-four",
+                        help="customer-single preserves one approved directory and its exact validity")
+    pins_arg = parser.add_mutually_exclusive_group(required=True)
+    pins_arg.add_argument("--source-pins", help="four-bundle reissue pin ledger")
+    pins_arg.add_argument("--manifest-sha256", help="independent approved bundle.json SHA-256 for customer-single")
+    parser.add_argument("--template", help="prior archive for integrity checks, required for reissue-four")
+    for name in ("approved-source", "output", "valid-until", "approved-by",
                  "approval-ref"):
         parser.add_argument("--" + name, required=True)
     args = parser.parse_args()
-    template, approved = Path(args.template).resolve(), Path(args.approved_source).resolve()
-    pins = json.loads(Path(args.source_pins).read_text())
+    single = args.mode == "customer-single"
+    if single != (args.manifest_sha256 is not None):
+        parser.error("customer-single requires --manifest-sha256, reissue-four requires --source-pins")
+    if not single and not args.template:
+        parser.error("reissue-four requires --template")
+    template = Path(args.template).resolve() if args.template else None
+    approved = Path(args.approved_source).absolute() if single else Path(args.approved_source).resolve()
+    pins = None if single else json.loads(Path(args.source_pins).read_text())
     output, web_dist = Path(args.output).resolve(), REPO / "platform/web/dist"
     expiry = datetime.fromisoformat(args.valid_until)
-    if expiry.tzinfo is None or expiry <= OLD_EXPIRY or expiry <= datetime.now(timezone.utc):
-        raise ValueError("bundle expiry must be timezone-aware and after 2026-12-19 23:59 KST")
+    validate_expiry(expiry, args.mode, datetime.now(timezone.utc))
     if not args.approved_by.strip() or not args.approval_ref.strip():
         raise ValueError("independent approval provenance is required")
+    if single:
+        customer_bundle(approved, args.manifest_sha256, expiry, args.approved_by, args.approval_ref)
     if output.exists():
         raise FileExistsError("candidate output already exists: " + str(output))
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -286,6 +349,8 @@ def main() -> int:
         staged = root / "serving_runtime"
         stage(RUNTIME / "src/serving_runtime", staged)
         wheel, wheel_sha = build_wheel(RUNTIME / "pyproject.toml", staged, root / "wheels")
+        if single:
+            customer_bundle(approved, args.manifest_sha256, expiry, args.approved_by, args.approval_ref, wheel_sha)
         image_tag = "byul-gateway:customer-" + revision[:12]
         print("Building linux/amd64 Gateway image", flush=True)
         run("docker", "build", "--platform", "linux/amd64", "--pull",
@@ -300,11 +365,15 @@ def main() -> int:
         assemble(REPO, template, customer, wheel, image, web_dist)
         archive_customer(customer, archive)
         archive_entries, checksums = verify_customer_archive(archive)
-        print("Reissuing and verifying four policy bundles", flush=True)
-        bundles = issue_bundles(approved, pins, root / "approved-bundles", wheel_sha, expiry,
-                                args.approved_by, args.approval_ref, revision)
+        if single:
+            bundles = package_customer_bundle(approved, args.manifest_sha256, root / "approved-bundles",
+                                              wheel_sha, expiry, args.approved_by, args.approval_ref)
+        else:
+            print("Reissuing and verifying four policy bundles", flush=True)
+            bundles = issue_bundles(approved, pins, root / "approved-bundles", wheel_sha, expiry,
+                                    args.approved_by, args.approval_ref, revision)
         report = {
-            "revision": revision, "architecture": architecture,
+            "revision": revision, "architecture": architecture, "mode": args.mode,
             "customer_layer_paths_checked": layer_paths,
             "customer_archive_entries": archive_entries, "customer_checksums": checksums,
             "forbidden_paths": 0, "image_tar_sha256": digest(image), "wheel_sha256": wheel_sha,
@@ -325,9 +394,11 @@ def main() -> int:
         lines += [f"| {kind} bundle manifest / archive | `{manifest}` / `{packed}` |"
                   for kind, manifest, packed in bundles]
         lines += ["", f"Bundle expiry: `{expiry.isoformat()}`. Approval reference: "
-                  f"`{args.approval_ref}`.", "The approval metadata is a local reissue assertion from "
-                  "command inputs; bundle verification checks structure and binding. "
-                  "Deployment still requires the six recorded pre-run approvals.", "",
+                  f"`{args.approval_ref}`.",
+                  ("Approved customer bundle preserved byte for byte. Deployment checks remain separate."
+                   if single else "The approval metadata is a local reissue assertion from command inputs; "
+                   "bundle verification checks structure and binding. Deployment still requires the six "
+                   "recorded pre-run approvals."), "",
                   f"Allowlist {archive_entries} entries; {checksums} checksums; "
                   f"customer image layer paths {layer_paths}; OCI blobs {oci['oci_blobs_verified']}; "
                   f"layers {oci['amd64_layers_verified']}; prohibited paths 0.", ""]

@@ -190,7 +190,9 @@ class IncidentCliTests(unittest.TestCase):
             self.assertEqual(payload["sole_request"]["request_id"], rid)
 
     def test_incident_attribute_cli_matches_gateway_for_same_events_and_17_4_not_sole(self) -> None:
-        from types import SimpleNamespace
+        from serving_runtime.config.config import MVPConfig
+        from serving_runtime.devtools.mock_engine import MockEngine
+        from serving_runtime.policy.policy import load_policy
         from serving_runtime.gateway.app import GatewayApp
         from serving_runtime.observation.store import JsonlStore
         from test_plugin_attribution import _gateway_pair, _tetragon_event
@@ -289,12 +291,10 @@ class IncidentCliTests(unittest.TestCase):
             obs_path.chmod(0o600)
             EventKeyIndex(JsonlStore(obs_path)).db.close()
 
-            gateway = object.__new__(GatewayApp)
-            gateway.config = SimpleNamespace(
-                data_dir=str(root), engine_audit_dir=str(audit_dir), request_deadline_s=300,
-                tetragon_identities_path=None,
-            )
-            gateway._tetragon_context = None
+            config = MVPConfig(data_dir=str(root), engine_audit_dir=str(audit_dir))
+            policy = Path(__file__).parents[1] / "examples/mvp/policy.json"
+            with MockEngine(port=0) as engine:
+                gateway = GatewayApp(config, load_policy(policy), engine.address)
             start, end = _iso(base, 4.0), _iso(base, 7.0)
             api_projected = gateway.incident_query("attribute", start_at=start, end_at=end)["events"]
 

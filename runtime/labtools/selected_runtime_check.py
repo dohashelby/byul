@@ -677,17 +677,21 @@ def isolated(
                         "event_key": hashlib.sha256(f"{source}/{index}".encode()).hexdigest(),
                     }
                 )
-        from byul_platform.sources.runtime import record_from_request_summary, gateway_event
+        from byul_platform.sources.runtime_events import record_from_request_summary, gateway_event
         from byul_platform.viewer_projection import viewer_event
         from serving_runtime.observation.incident_summary import request_view_summary
         from serving_runtime.observation.query import QueryService
 
         final_records, final_corrupt = store.read_all()
-        expected_events = {
-            "req:" + row["request_id"]: viewer_event(gateway_event(record_from_request_summary(
-                request_view_summary(QueryService._request_view(row["request_id"], [row]))
-            ))) for row in final_records if row.get("phase") == "final"
-        }
+        expected_events = {}
+        for row in final_records:
+            if row.get("phase") != "final":
+                continue
+            summary = request_view_summary(QueryService._request_view(row["request_id"], [row]))
+            expected = gateway_event(record_from_request_summary(summary))
+            # The summary endpoint also projects the target from the request view.
+            expected["target_ref"] = summary.get("target_id")
+            expected_events["req:" + row["request_id"]] = viewer_event(expected)
         if final_corrupt or len(expected_events) != fixture_count:
             raise ValueError("isolated final request fixture is incomplete")
         with platform_server(gateway_url, viewer) as (platform_url, counter):
@@ -981,54 +985,67 @@ def isolated(
             engine.stop()
 
 
+def _add_inference_credentials(parser: argparse.ArgumentParser, *, second: bool = False) -> None:
+    parser.add_argument("--inference-token-env", required=True)
+    if second:
+        parser.add_argument("--second-inference-token-env")
+
+
+def _add_viewer_credentials(parser: argparse.ArgumentParser, *, required: bool = True) -> None:
+    parser.add_argument("--viewer-token-env", required=required)
+
+
+def _add_backend_config(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--backend-config", type=Path)
+
+
+def _add_gateway_platform_options(parser: argparse.ArgumentParser, *, require_platform: bool = False) -> None:
+    parser.add_argument("--gateway-url", required=True)
+    parser.add_argument("--platform-url", required=require_platform)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="mode", required=True)
-    for name in ("live", "isolated", "requests", "separation", "lifecycle"):
+    model_checks = ("live", "isolated", "requests", "separation", "lifecycle")
+    for name in (*model_checks, "copies", "observe"):
         command = sub.add_parser(name)
         command.add_argument("--output", required=True, type=Path)
-        command.add_argument("--model", required=True)
+        if name in model_checks:
+            command.add_argument("--model", required=True)
         command.add_argument("--timeout", type=float, default=15)
     live_parser = sub.choices["live"]
-    live_parser.add_argument("--gateway-url", required=True)
-    live_parser.add_argument("--platform-url")
-    live_parser.add_argument("--inference-token-env", required=True)
-    live_parser.add_argument("--second-inference-token-env")
-    live_parser.add_argument("--viewer-token-env")
+    _add_gateway_platform_options(live_parser)
+    _add_inference_credentials(live_parser, second=True)
+    _add_viewer_credentials(live_parser, required=False)
     live_parser.add_argument("--forbidden-key", action="append", default=[])
     for name in ("requests", "separation", "lifecycle"):
         request_parser = sub.choices[name]
-        request_parser.add_argument("--gateway-url", required=True)
-        request_parser.add_argument("--platform-url")
-        request_parser.add_argument("--inference-token-env", required=True)
-        request_parser.add_argument("--viewer-token-env", required=True)
+        _add_gateway_platform_options(request_parser)
+        _add_inference_credentials(request_parser)
+        _add_viewer_credentials(request_parser)
     lifecycle_parser = sub.choices["lifecycle"]
     lifecycle_parser.add_argument("--replacement-model", required=True)
     lifecycle_parser.add_argument("--phase", choices=("before", "after"), required=True)
     lifecycle_parser.add_argument("--before-report", type=Path)
-    lifecycle_parser.add_argument("--backend-config", type=Path)
+    _add_backend_config(lifecycle_parser)
     isolated_parser = sub.choices["isolated"]
     isolated_parser.add_argument("--test-data-dir", required=True, type=Path)
     isolated_parser.add_argument("--backend", choices=("mock", "vllm", "sglang"), default="mock")
-    isolated_parser.add_argument("--backend-config", type=Path)
+    _add_backend_config(isolated_parser)
     isolated_parser.add_argument("--fixture-count", type=int, default=200)
     isolated_parser.add_argument("--retention-age-seconds", type=float, default=1)
     isolated_parser.add_argument("--retention-max-bytes", type=int, default=4096)
-    copies_parser = sub.add_parser("copies")
-    copies_parser.add_argument("--output", required=True, type=Path)
-    copies_parser.add_argument("--timeout", type=float, default=15)
+    copies_parser = sub.choices["copies"]
     copies_parser.add_argument("--file", action="append", required=True, type=Path)
     copies_parser.add_argument("--marker-env", action="append", default=[])
     copies_parser.add_argument("--credential-env", action="append", default=[])
     copies_parser.add_argument("--allowed-reader")
     copies_parser.add_argument("--denied-reader")
     copies_parser.add_argument("--volume-evidence", type=Path)
-    observe_parser = sub.add_parser("observe")
-    observe_parser.add_argument("--output", required=True, type=Path)
-    observe_parser.add_argument("--timeout", type=float, default=15)
-    observe_parser.add_argument("--gateway-url", required=True)
-    observe_parser.add_argument("--platform-url", required=True)
-    observe_parser.add_argument("--viewer-token-env", required=True)
+    observe_parser = sub.choices["observe"]
+    _add_gateway_platform_options(observe_parser, require_platform=True)
+    _add_viewer_credentials(observe_parser)
     observe_parser.add_argument("--source", choices=("hubble", "tetragon"), required=True)
     observe_parser.add_argument("--expected-state", choices=("ok", "partial", "error", "stale", "not_configured"))
     observe_parser.add_argument("--wait-seconds", type=float, default=5)

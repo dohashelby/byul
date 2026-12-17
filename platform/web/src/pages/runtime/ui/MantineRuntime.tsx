@@ -153,17 +153,17 @@ export function RecentEvents({ events, eventPath, onEvent }: { events: RuntimeEv
       <Anchor component={Link} to={eventPath} size="sm">사건 로그 →</Anchor>
     </Group>
     <Table withTableBorder highlightOnHover verticalSpacing="xs" horizontalSpacing="sm" className={s.table} aria-label="최근 중요 사건">
-      <Table.Thead><Table.Tr>{["시각", "대상", "출처", "사건", "판정", "귀속"].map((col) =>
+      <Table.Thead><Table.Tr>{["시각", "사건", "판정", "귀속", "출처", "대상"].map((col) =>
         <Table.Th key={col} scope="col">{col}</Table.Th>)}</Table.Tr></Table.Thead>
       <Table.Tbody>{events.map((event) => {
         const attribution = attributionFor(event);
         return <Table.Tr key={event.event_id} onClick={() => onEvent(event.event_id)} className={s.clickable}>
           <Table.Td><Time iso={event.occurred_at ?? event.recorded_at} /></Table.Td>
-          <Table.Td className={s.targetCell} title={event.target_ref ?? undefined}>{event.target_ref ?? "미확인"}</Table.Td>
-          <Table.Td>{sourceText(event.source)}</Table.Td>
           <Table.Td><UnstyledButton type="button" className={s.eventLink}>{eventTitle(event)}</UnstyledButton></Table.Td>
           <Table.Td><MantineResult event={event} />{isExample(event) && <> <RuntimeSourceLabel variant="example">예시</RuntimeSourceLabel></>}</Table.Td>
           <Table.Td>{attribution ? <MantineAttribution state={attribution.state} /> : "—"}</Table.Td>
+          <Table.Td>{sourceText(event.source)}</Table.Td>
+          <Table.Td className={s.targetCell} title={event.target_ref ?? undefined}>{event.target_ref ?? "미확인"}</Table.Td>
         </Table.Tr>;
       })}</Table.Tbody>
     </Table>

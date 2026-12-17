@@ -191,7 +191,8 @@ def test_aws_04_runs_tokenize_as_auxiliary_with_shared_flow_controls(tmp_path, f
         raw, markdown = checker.write_report()
         saved = json.loads(raw.read_text())["cases"][0]
         assert saved["facts"]["tokenize_direct_failed"] is True
-        assert saved["evidence"]["tokenize_direct_probe"]["errno"] == errno.ETIMEDOUT
+        # Preserve the Linux probe value even when the report is read on another OS.
+        assert saved["evidence"]["tokenize_direct_probe"]["errno"] == 110
         assert "직통 POST /tokenize(코드 선택 본문) 연결 errno 110 (ETIMEDOUT)" in markdown.read_text()
 
 

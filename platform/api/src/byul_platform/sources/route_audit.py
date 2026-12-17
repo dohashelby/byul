@@ -8,7 +8,7 @@ from .runtime import RuntimeClient, RuntimeNotFound
 def read_route_audit(settings: Settings, *, limit: int = 100) -> tuple[str, dict | None]:
     if not settings.runtime_base_url:
         return "not_configured", None
-    client = RuntimeClient(settings.runtime_base_url, settings.runtime_viewer_token)
+    client = RuntimeClient(settings.runtime_base_url, settings.runtime_viewer_token, timeout=settings.runtime_query_timeout_s)
     try:
         try:
             document = client.get("/api/route-rejections", {"limit": limit})

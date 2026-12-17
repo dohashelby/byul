@@ -19,7 +19,7 @@ class SGLangDeploymentTests(unittest.TestCase):
         if shutil.which("kubectl") is None:
             self.skipTest("kubectl kustomize unavailable")
         result = subprocess.run(
-            ["kubectl", "kustomize", str(ROOT / "deploy/gpu-lab-sglang")], capture_output=True, text=True, check=True
+            ["kubectl", "kustomize", str(ROOT / "lab/gpu-lab-sglang")], capture_output=True, text=True, check=True
         )
         documents = list(yaml.safe_load_all(result.stdout))
         engine = next(
@@ -75,7 +75,7 @@ class SGLangDeploymentTests(unittest.TestCase):
         self.assertEqual(probe["selectors"][0]["matchActions"], [{"action": "Post"}])
 
     def test_sglang_intent_uses_observed_python_binary(self) -> None:
-        intent = json.loads((ROOT / "deploy/gpu-lab-sglang/intent.aws-lab.json").read_text(encoding="utf-8"))
+        intent = json.loads((ROOT / "lab/gpu-lab-sglang/intent.aws-lab.json").read_text(encoding="utf-8"))
         binaries = intent["allowed_engine_binaries"] + [
             binary for phase in intent["phase_binaries"].values() for binary in phase
         ]

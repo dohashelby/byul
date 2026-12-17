@@ -8,6 +8,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..models import RevalidationList, VerificationDetail, VerificationList
+from ..sources.deployment_report import deployment_candidate
 from ..sources.report_evidence import enrich_report, report_engine
 from ..sources.update import ReportEntry, report_view
 from ..state import AppState, get_state, partition
@@ -60,7 +61,8 @@ def latest_result(state: AppState, engine: dict[str, Any]) -> dict[str, Any] | N
 @router.get("/results", response_model=VerificationList)
 def results(state: AppState = Depends(get_state)) -> dict[str, Any]:
     valid, invalid, source = _results(state)
-    return {"items": [e.candidate for e in valid], "invalid": invalid, "source": source}
+    return {"deployment_required_checks": list(state.settings.deployment_required_checks),
+            "items": [e.candidate for e in valid], "invalid": invalid, "source": source}
 
 
 @router.get("/results/{report_id}", response_model=VerificationDetail)
@@ -81,6 +83,7 @@ def result(
     report = report_view(entry.candidate, entry)
     enrich_report(report, entry.candidate, entry.object_store)
     return {
+        "deployment_candidate": deployment_candidate(state, entry),
         "item": entry.candidate,
         "raw_checks": entry.raw_checks,
         "raw_path": entry.path,

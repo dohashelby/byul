@@ -1,14 +1,16 @@
 """Durable JSON Lines storage for MVP observations."""
 
+import fcntl
 import json
 import os
 import stat
 from collections import deque
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from itertools import chain
 from pathlib import Path
 import threading
-from typing import Any, Collection
+from typing import Any, Callable, Collection
 from uuid import uuid4
 
 
@@ -53,11 +55,72 @@ class RewriteCommittedError(OSError):
         self.cause_type = type(cause).__name__
 
 
+class AppendRollbackError(OSError):
+    """An interrupted append could not be rolled back durably."""
+
+
+@dataclass(eq=False)
+class _PendingAppend:
+    record: dict[str, Any]
+    done: bool = False
+    failure: BaseException | None = None
+
+
+class _AppendGroup:
+    """Let concurrent producers share a durable write with no batching timer."""
+
+    def __init__(self) -> None:
+        self._condition = threading.Condition()
+        self._pending: list[_PendingAppend] = []
+        self._writing = False
+        self.max_pending = 16
+
+    def append(self, record: dict[str, Any], commit: Callable[[list[dict[str, Any]]], None]) -> None:
+        item = _PendingAppend(record)
+        with self._condition:
+            self._condition.wait_for(lambda: len(self._pending) < self.max_pending)
+            self._pending.append(item)
+            self._condition.wait_for(
+                lambda: item.done or (not self._writing and self._pending[0] is item)
+            )
+            if item.done:
+                if isinstance(item.failure, AppendRollbackError):
+                    raise AppendRollbackError(str(item.failure)) from item.failure
+                if item.failure is not None:
+                    raise OSError(f"durable journal write failed: {item.failure}") from item.failure
+                return
+            batch, self._pending = self._pending, []
+            self._writing = True
+            if len(batch) == self.max_pending:
+                # Only producers blocked by a full queue can advance here.
+                # Followers still wait for the durable result.
+                self._condition.notify_all()
+        failure = None
+        try:
+            commit([entry.record for entry in batch])
+        except BaseException as error:
+            failure = error
+            raise
+        finally:
+            with self._condition:
+                for entry in batch:
+                    entry.failure = failure
+                    entry.done = True
+                self._writing = False
+                self._condition.notify_all()
+
+
 class JsonlStore:
     """Append dictionaries as durable UTF-8 JSON Lines records."""
 
-    def __init__(self, path: str | Path, *, allowed_reader_gids: Collection[int] = ()) -> None:
+    def __init__(
+        self, path: str | Path, *, allowed_reader_gids: Collection[int] = (),
+        rollback_appends: bool = False, coalesce_appends: bool = False,
+    ) -> None:
         self.path = Path(path)
+        self._rollback_appends = rollback_appends or coalesce_appends
+        self._append_group = _AppendGroup() if coalesce_appends else None
+        self._append_uncertain = False
         self._lock = _lock_for(self.path)
         if any(type(gid) is not int or gid < 0 for gid in allowed_reader_gids):
             raise ValueError("reader groups must be non-negative integer GIDs")
@@ -70,10 +133,16 @@ class JsonlStore:
         Existing directories and files are never chmod'ed. Shared read access
         requires an explicit reader GID; write access belongs to the writer UID.
         """
+        parent_path = self.path.parent
+        directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
         try:
-            if create:
-                self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-            directory = os.open(self.path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                directory = os.open(parent_path, directory_flags)
+            except FileNotFoundError:
+                if not create:
+                    raise
+                parent_path.mkdir(mode=0o700, parents=True, exist_ok=True)
+                directory = os.open(parent_path, directory_flags)
         except PermissionError:
             raise PermissionError(f"{self.path.name}: record directory access denied") from None
         descriptor = -1
@@ -119,16 +188,84 @@ class JsonlStore:
 
     @contextmanager
     def locked(self):
-        """Serialize a multi-journal retention transaction with in-process appends."""
+        """Serialize retention with writes. Submit coalesced appends outside this context."""
         with self._lock:
             yield
 
+    @contextmanager
+    def read_snapshot(self):
+        """Open an inode and capture a stable EOF under the writer's path lock.
+
+        Hold the descriptor until the caller finishes reading. The caller
+        must limit reads to the returned size; later appends may roll back.
+        """
+        with ExitStack() as close:
+            with self.locked():
+                source = close.enter_context(self.path.open("rb"))
+                fd = source.fileno()
+                fcntl.flock(fd, fcntl.LOCK_SH)
+                try:
+                    self._check_uncertain_marker()
+                    info = os.fstat(fd)
+                finally:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+            yield source, info
+
     def check_writable(self) -> None:
         """Use the append boundary even when preflighting an empty journal."""
-        with self._lock, self._open(os.O_WRONLY | os.O_APPEND, create=True):
+        with self._lock:
+            self._require_append_boundary()
+            with self._open(os.O_WRONLY | os.O_APPEND, create=True):
+                pass
+            if self._rollback_appends:
+                with self.read_snapshot() as (source, info):
+                    if info.st_size:
+                        source.seek(info.st_size - 1)
+                        if source.read(1) != b"\n":
+                            self._append_uncertain = True
+                            raise AppendRollbackError("journal ends at a partial row")
+
+    def _uncertain_marker(self) -> Path:
+        return self.path.with_name(self.path.name + ".append-uncertain")
+
+    def _check_uncertain_marker(self) -> None:
+        try:
+            self._uncertain_marker().lstat()
+        except FileNotFoundError:
+            return
+        raise AppendRollbackError("journal has an unreconciled append boundary")
+
+    def _mark_uncertain_boundary(self) -> None:
+        self._append_uncertain = True
+        marker = self._uncertain_marker()
+        try:
+            fd = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            directory = os.open(marker.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+        except OSError:
+            # The process remains fail-closed even if the damaged volume cannot persist the marker.
             pass
 
+    def _require_append_boundary(self) -> None:
+        if self._append_uncertain:
+            raise AppendRollbackError("journal append boundary is uncertain")
+        if self._rollback_appends:
+            self._check_uncertain_marker()
+
     def append(self, record: dict[str, Any]) -> None:
+        if self._append_group is not None:
+            self._append_group.append(record, self.append_batch)
+            return
+        if self._rollback_appends:
+            self.append_batch([record])
+            return
         with self._lock, self._open(os.O_WRONLY | os.O_APPEND, create=True) as output:
             output.write((json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8"))
             output.flush()
@@ -138,19 +275,35 @@ class JsonlStore:
         if not records:
             return
         data = [(json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8") for record in records]
-        with self._lock, self._open(os.O_WRONLY | os.O_APPEND, create=True, buffering=0) as output:
-            fd = output.fileno()
-            start = os.fstat(fd).st_size
+        with self._lock:
+            self._require_append_boundary()
+            with self._open(os.O_WRONLY | os.O_APPEND, create=True, buffering=0) as output:
+                self._write_batch(output, data)
+
+    def _write_batch(self, output, data: list[bytes]) -> None:
+        fd = output.fileno()
+        if self._rollback_appends:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        start = os.fstat(fd).st_size
+        if self._append_group is not None and 1 < len(data) <= self._append_group.max_pending:
+            # One write for an existing small coalesced batch. Keep the same
+            # checked descriptor, partial-write rollback and durability boundary.
+            data = [b"".join(data)]
+        try:
+            for row in data:
+                if output.write(row) != len(row):
+                    raise OSError("short journal write")
+            os.fsync(fd)
+        except OSError:
             try:
-                for row in data:
-                    if output.write(row) != len(row):
-                        raise OSError("short journal write")
-                os.fsync(fd)
-            except OSError:
-                # Keep the old cursor and journal boundary aligned on retry.
                 os.ftruncate(fd, start)
                 os.fsync(fd)
+            except OSError as rollback_error:
+                if self._rollback_appends:
+                    self._mark_uncertain_boundary()
+                    raise AppendRollbackError("journal append rollback failed") from rollback_error
                 raise
+            raise
 
     def read_all(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         records: list[dict[str, Any]] = []
@@ -244,6 +397,55 @@ class JsonlStore:
             or not 0 < max_records <= 4096
         ):
             raise ValueError("bounded journal tail limits required")
+        snapshot = self._stable_tail(max_bytes)
+        if snapshot is None:
+            return [], [], False, {
+                "file_state": "missing", "file_bytes": None,
+                "read_start_offset": None, "read_end_offset": None,
+                "byte_limit_hit": False, "record_limit_hit": False,
+                "incomplete_final_line": False, "corrupt_record_count": 0,
+                "retained_record_count": 0,
+            }
+        raw, offset, file_bytes = snapshot
+        byte_limit_hit = offset > 0
+        incomplete_final_line = bool(raw and not raw.endswith(b"\n"))
+        corrupt = []
+        if offset:
+            boundary = raw.find(b"\n")
+            raw = raw[boundary + 1 :] if boundary >= 0 else b""
+        if incomplete_final_line:
+            boundary = raw.rfind(b"\n")
+            raw = raw[: boundary + 1] if boundary >= 0 else b""
+            corrupt.append({"line": None, "reason": "incomplete trailing JSONL record"})
+        # Bound list allocation too: millions of tiny lines must not produce
+        # millions of Python objects before the row ceiling is applied.
+        parts = raw.rsplit(b"\n", max_records + 1)[:-1]
+        record_limit_hit = len(parts) > max_records
+        if record_limit_hit:
+            parts = parts[-max_records:]
+        truncated = byte_limit_hit or record_limit_hit or incomplete_final_line
+        lines = [part + b"\n" for part in parts]
+        rows = []
+        for index, line in enumerate(lines):
+            try:
+                value = json.loads(line.decode("utf-8"))
+                if type(value) is not dict:
+                    raise ValueError("record is not a JSON object")
+                rows.append(value)
+            except (UnicodeDecodeError, ValueError, RecursionError) as error:
+                corrupt.append({"line": None if truncated else index + 1, "reason": type(error).__name__})
+        return rows, corrupt, truncated, {
+            "file_state": "read", "file_bytes": file_bytes,
+            "read_start_offset": offset, "read_end_offset": file_bytes,
+            "byte_limit_hit": byte_limit_hit, "record_limit_hit": record_limit_hit,
+            "incomplete_final_line": incomplete_final_line,
+            "corrupt_record_count": len(corrupt) - int(incomplete_final_line),
+            "retained_record_count": len(rows),
+        }
+
+    def _stable_tail(self, max_bytes: int) -> tuple[bytes, int, int] | None:
+        if type(max_bytes) is not int or not 0 < max_bytes <= 48 * 1024 * 1024:
+            raise ValueError("bounded journal snapshot required")
         with self._lock:
             opened = False
             try:
@@ -275,48 +477,8 @@ class JsonlStore:
             except FileNotFoundError:
                 if opened:
                     raise OSError("record journal disappeared during bounded read") from None
-                return [], [], False, {
-                    "file_state": "missing", "file_bytes": None,
-                    "read_start_offset": None, "read_end_offset": None,
-                    "byte_limit_hit": False, "record_limit_hit": False,
-                    "incomplete_final_line": False, "corrupt_record_count": 0,
-                    "retained_record_count": 0,
-                }
-        byte_limit_hit = offset > 0
-        incomplete_final_line = bool(raw and not raw.endswith(b"\n"))
-        corrupt = []
-        if offset:
-            boundary = raw.find(b"\n")
-            raw = raw[boundary + 1 :] if boundary >= 0 else b""
-        if incomplete_final_line:
-            boundary = raw.rfind(b"\n")
-            raw = raw[: boundary + 1] if boundary >= 0 else b""
-            corrupt.append({"line": None, "reason": "incomplete trailing JSONL record"})
-        # Bound list allocation too: millions of tiny lines must not produce
-        # millions of Python objects before the row ceiling is applied.
-        parts = raw.rsplit(b"\n", max_records + 1)[:-1]
-        record_limit_hit = len(parts) > max_records
-        if record_limit_hit:
-            parts = parts[-max_records:]
-        truncated = byte_limit_hit or record_limit_hit or incomplete_final_line
-        lines = [part + b"\n" for part in parts]
-        rows = []
-        for index, line in enumerate(lines):
-            try:
-                value = json.loads(line.decode("utf-8"))
-                if type(value) is not dict:
-                    raise ValueError("record is not a JSON object")
-                rows.append(value)
-            except (UnicodeDecodeError, ValueError, RecursionError) as error:
-                corrupt.append({"line": None if truncated else index + 1, "reason": type(error).__name__})
-        return rows, corrupt, truncated, {
-            "file_state": "read", "file_bytes": before.st_size,
-            "read_start_offset": offset, "read_end_offset": before.st_size,
-            "byte_limit_hit": byte_limit_hit, "record_limit_hit": record_limit_hit,
-            "incomplete_final_line": incomplete_final_line,
-            "corrupt_record_count": len(corrupt) - int(incomplete_final_line),
-            "retained_record_count": len(rows),
-        }
+                return None
+        return raw, offset, before.st_size
 
     def read_matching_request(self, request_id: str):
         """Bounded-memory reverse search of retained original request rows.

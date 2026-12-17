@@ -17,11 +17,14 @@ Nothing changes for a principal whose rate limit lacks the optional keys.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from threading import Lock
 from time import monotonic_ns
 from typing import Callable
 
 from serving_runtime.gateway.auth import Principal, PrincipalRateLimit
+from serving_runtime.gateway.request_timing import current_request_timing
+from serving_runtime.gateway.shared_budget import BudgetStore
 
 
 _NANOSECONDS_PER_SECOND = 1_000_000_000
@@ -60,8 +63,9 @@ class Admission:
 class PrincipalRateLimiter:
     """Use one continuous-refill token bucket per configured principal ID."""
 
-    def __init__(self, clock_ns: Callable[[], int] = monotonic_ns) -> None:
+    def __init__(self, clock_ns: Callable[[], int] = monotonic_ns, *, store=None) -> None:
         self._clock_ns = clock_ns
+        self._store = store if store is not None else BudgetStore(os.environ.get("BYUL_SHARED_BUDGET_DIR"), clock_ns)
         self._lock = Lock()
         self._budgets: dict[str, _Budget] = {}
         self._token_budgets: dict[str, _TokenBudget] = {}
@@ -85,6 +89,33 @@ class PrincipalRateLimiter:
         principal: Principal | None,
         acquire_slot: Callable[[], bool | str],
     ) -> Admission:
+        if principal is None or (not self._store.shared and not principal.group_id):
+            return self._admit_local(principal, acquire_slot)
+        refusal = self._store.change(principal, "reserve")
+        if refusal:
+            return Admission(False, *refusal)
+        admitted = False
+        try:
+            if self._store.shared:
+                granted = acquire_slot()
+                result = Admission(granted is True, granted if isinstance(granted, str) else None)
+                if result.admitted:
+                    with self._lock:
+                        pid = principal.principal_id
+                        self._in_flight[pid] = self._in_flight.get(pid, 0) + 1
+            else:
+                result = self._admit_local(principal, acquire_slot)
+            admitted = result.admitted
+            return result
+        finally:
+            if not admitted:
+                self._store.change(principal, "cancel")
+
+    def _admit_local(
+        self,
+        principal: Principal | None,
+        acquire_slot: Callable[[], bool | str],
+    ) -> Admission:
         """Admit one request and say why it was refused.
 
         Order: request rate, token budget, principal concurrency, then the
@@ -94,15 +125,31 @@ class PrincipalRateLimiter:
         limiter's lock because a fair queue may wait for a slot. It returns
         True when granted, False when the pool is full, or a refusal rule ID.
         """
-        if principal is None or principal.rate_limit is None:
+        if principal is None:
             granted = acquire_slot()
             if granted is True:
                 return Admission(True)
             return Admission(False, granted if isinstance(granted, str) else None, None)
         limit = principal.rate_limit
         principal_id = principal.principal_id
+        # A cap can be enabled while these requests are still running.
+        if limit is None:
+            with self._lock:
+                self._in_flight[principal_id] = self._in_flight.get(principal_id, 0) + 1
+            granted = False
+            try:
+                granted = acquire_slot()
+                return Admission(granted is True, granted if isinstance(granted, str) else None)
+            finally:
+                if granted is not True:
+                    with self._lock:
+                        self._drop_in_flight(principal_id)
         with self._lock:
             now = self._clock_ns()
+            timing = current_request_timing.get()
+            if timing is not None:
+                count = self._in_flight.get(principal_id, 0) if limit.max_concurrent is not None else None
+                timing.principal_checked(count, limit.max_concurrent)
             capacity = limit.burst * _REQUEST_CREDIT
             budget = self._budgets.get(principal_id)
             credit = capacity
@@ -120,25 +167,33 @@ class PrincipalRateLimiter:
                 return Admission(False, REASON_PRINCIPAL_CONCURRENCY, 1)
             # Reserve the principal's shares before asking for a slot.
             self._budgets[principal_id] = _Budget(limit, now, credit - _REQUEST_CREDIT)
-            if limit.max_concurrent is not None:
-                self._in_flight[principal_id] = self._in_flight.get(principal_id, 0) + 1
-        granted = acquire_slot()
-        if granted is True:
-            return Admission(True)
-        with self._lock:
-            reserved = self._budgets.get(principal_id)
-            if reserved is not None and reserved.limit == limit:
-                self._budgets[principal_id] = _Budget(limit, reserved.updated_ns, reserved.credit + _REQUEST_CREDIT)
-            if limit.max_concurrent is not None:
-                self._drop_in_flight(principal_id)
-        return Admission(False, granted if isinstance(granted, str) else None, None)
+            self._in_flight[principal_id] = self._in_flight.get(principal_id, 0) + 1
+        granted = False
+        try:
+            granted = acquire_slot()
+            return Admission(granted is True, granted if isinstance(granted, str) else None)
+        finally:
+            if granted is not True:
+                with self._lock:
+                    reserved = self._budgets.get(principal_id)
+                    if reserved is not None and reserved.limit == limit:
+                        self._budgets[principal_id] = _Budget(limit, reserved.updated_ns, reserved.credit + _REQUEST_CREDIT)
+                    self._drop_in_flight(principal_id)
 
     def release(self, principal: Principal | None) -> None:
         """Give back the principal's concurrency share taken by ``admit_request``."""
-        if principal is None or principal.rate_limit is None or principal.rate_limit.max_concurrent is None:
+        if principal is None:
             return
         with self._lock:
+            if principal.principal_id not in self._in_flight and (
+                principal.rate_limit is None or principal.rate_limit.max_concurrent is None
+            ):
+                return
             self._drop_in_flight(principal.principal_id)
+            timing = current_request_timing.get()
+            if timing is not None:
+                timing.mark("principal_slot_released")
+        self._store.change(principal, "release")
 
     def _drop_in_flight(self, principal_id: str) -> None:
         count = self._in_flight.get(principal_id, 0)
@@ -149,8 +204,14 @@ class PrincipalRateLimiter:
         else:
             self._in_flight[principal_id] = count - 1
 
-    def charge_tokens(self, principal: Principal | None, tokens: int) -> None:
+    def charge_tokens(self, principal: Principal | None, tokens: int) -> Admission | None:
         """Charge a request's tokens to the principal's token budget, if configured."""
+        if tokens > 0:
+            refusal = self._store.change(principal, "tokens", tokens)
+            if refusal:
+                return Admission(False, *refusal)
+        if self._store.shared:
+            return None
         if principal is None or principal.rate_limit is None or principal.rate_limit.tokens_per_minute is None:
             return
         if tokens <= 0:
@@ -168,6 +229,10 @@ class PrincipalRateLimiter:
 
     def refund_tokens(self, principal: Principal | None, tokens: int) -> None:
         """Give back reserved output tokens that the engine did not generate."""
+        if tokens > 0:
+            self._store.change(principal, "tokens", -tokens)
+        if self._store.shared:
+            return
         if principal is None or principal.rate_limit is None or principal.rate_limit.tokens_per_minute is None:
             return
         if tokens <= 0:
@@ -185,7 +250,7 @@ class PrincipalRateLimiter:
             )
 
     def status(self) -> dict[str, dict[str, int]]:
-        """Return per-principal in-flight counts for the principals that cap concurrency."""
+        """Return per-principal in-flight counts across live configuration changes."""
         with self._lock:
             return {"in_flight": dict(self._in_flight)}
 

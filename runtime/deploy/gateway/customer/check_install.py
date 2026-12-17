@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 from http.client import HTTPConnection, HTTPSConnection, HTTPException
 import json
 from pathlib import Path
@@ -12,6 +13,7 @@ from urllib.parse import urlsplit
 
 from serving_runtime.enforcement.attribution import qualified_direct_clock_sample
 from serving_runtime.observation.engine_receipts import EngineReceipts, REQUEST_ID
+from serving_runtime.observation.gpu_state import read_gpu_state
 
 
 OBSERVATION_FEEDS = ("observation_feed_hubble", "observation_feed_tetragon", "target_pods")
@@ -92,6 +94,37 @@ def _read(path):
         return {}
 
 
+def gpu_readiness(gpu, observation_dir, nodes, now):
+    if gpu.get("state") != "ok" or gpu.get("fresh") is not True:
+        return {
+            "not_configured": "NOT_CONFIGURED",
+            "missing": "NO_SNAPSHOT",
+            "stale": "STALE",
+            "error": "COLLECTION_FAILED",
+        }.get(gpu.get("state"), "INVALID_SNAPSHOT") if isinstance(gpu.get("state"), str) else "INVALID_SNAPSHOT"
+    rows = _objects(gpu.get("gpus"))
+    if not rows or not any(all(type(row.get(key)) in (int, float)
+                                for key in ("utilization_percent", "memory_used_mib", "memory_total_mib"))
+                           and row["memory_total_mib"] > 0 for row in rows):
+        return "EMPTY_SNAPSHOT"
+    path = observation_dir / "gpu-status/gpu-state.json"
+    provenance = _read(path.with_name("gpu-state.relay.json"))
+    local = read_gpu_state(path, now=now)
+    try:
+        with path.open("rb") as stream:
+            payload = stream.read(256 * 1024 + 1)
+    except OSError:
+        return "RELAY_PROVENANCE"
+    if (len(payload) > 256 * 1024
+            or provenance.get("schema") != "node-observation-relay-gpu-provenance/1.0"
+            or not isinstance(provenance.get("node"), str) or provenance["node"] not in nodes
+            or not _recent(provenance.get("received_at"), now, 45)
+            or hashlib.sha256(payload).hexdigest() != provenance.get("sha256")
+            or local != gpu):
+        return "RELAY_PROVENANCE"
+    return "ok"
+
+
 class GatewayCheckError(Exception):
     def __init__(self, code, endpoint=None, http_status=None):
         self.details = {"gateway_api": False, "code": code}
@@ -168,7 +201,7 @@ def main():
     while True:
         try:
             result = check(args, url, token, deadline if args.wait_seconds else None)
-            passed = all(result.values())
+            passed = bool(result) and all(result.values())
             retryable = not passed
         except CheckDeadlineReached:
             break
@@ -178,6 +211,9 @@ def main():
             passed = False
             retryable = code == "GATEWAY_CONNECTION_FAILED" or status in {408, 429, 502, 503, 504}
         remaining = deadline - time.monotonic()
+        if args.wait_seconds and remaining <= 0 and passed:
+            result = GatewayCheckError("GATEWAY_CHECK_TIMEOUT").details
+            passed = False
         if passed or not retryable or remaining <= 0:
             break
         time.sleep(min(2, remaining))
@@ -200,6 +236,7 @@ def check(args, url, token, deadline):
         raise GatewayCheckError("GATEWAY_RESPONSE_INVALID", "/api/collectors")
 
     tetragon = _api(url, token, "/api/tetragon-status", timeout(10))
+    gpu = _api(url, token, "/api/gpu-status", timeout(10))
     now = datetime.now(timezone.utc)
     pods = ready_pods(_read(args.observation_dir / "target-pods.json"), args.context, now)
     receipt = EngineReceipts(args.observation_dir / "engine-receipts/engine-receipts.json",
@@ -214,6 +251,10 @@ def check(args, url, token, deadline):
     checks["tetragon_policy_status"] = (
         tetragon.get("fresh") is True and tetragon.get("state") == "ok" and tetragon.get("context") == args.context
     )
+    gpu_state = gpu_readiness(gpu, args.observation_dir, set(pods.values()), now)
+    checks["gpu_observation"] = gpu_state == "ok"
+    if gpu_state != "ok":
+        checks["gpu_observation_reason"] = gpu_state
     return checks
 
 

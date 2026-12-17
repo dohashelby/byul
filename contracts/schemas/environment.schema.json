@@ -369,7 +369,7 @@
               ]
             },
             "engine_container": { "type": ["string", "null"], "minLength": 1 },
-            "gateway_schema_version": { "enum": ["runtime-mvp/1.1", "runtime-mvp/1.2"] },
+            "gateway_schema_version": { "enum": ["runtime-mvp/1.1", "runtime-mvp/1.2", "runtime-mvp/1.3"] },
             "gateway_cache_isolation": { "enum": ["off", "per_principal"] },
             "enforcement_intent": { "description": "정책에 intent가 없을 때 쓰는 runtime-enforcement-intent/1.1 원본. runtime이 내부 필드를 검증한다.", "type": ["object", "null"] },
             "gateway_labels": { "$ref": "#/$defs/labels" },

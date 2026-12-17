@@ -53,7 +53,7 @@ def test_fresh_exact_heartbeat_required(change):
     assert rollout.ready(heartbeat, session, prepared, start, start + 3) is False
 
 
-@pytest.mark.parametrize("failure", [None, "readiness", "restart", "fifo"])
+@pytest.mark.parametrize("failure", [None, "readiness", "restart", "fifo", "late"])
 def test_explicit_handover_or_exact_legacy_restore(tmp_path, failure):
     units = tmp_path / "units"
     units.mkdir()
@@ -87,7 +87,7 @@ def test_explicit_handover_or_exact_legacy_restore(tmp_path, failure):
     with (
         patch.object(rollout, "command", side_effect=command),
         patch.object(rollout, "ready", return_value=failure not in {"readiness", "fifo"}),
-        patch.object(rollout.time, "monotonic", side_effect=[0, 2]),
+        patch.object(rollout.time, "monotonic", side_effect=[0, 2 if failure in {"readiness", "fifo", "late"} else 0.1]),
     ):
         if failure:
             with pytest.raises(RuntimeError):
@@ -175,3 +175,12 @@ def test_fifo_lock_is_rejected_without_waiting_for_a_reader(tmp_path):
             rollout.rollout(tmp_path, observation=tmp_path)
     command.assert_not_called()
     assert time.monotonic() - started < 1
+
+
+def test_heartbeat_is_bound_to_selected_directory(tmp_path):
+    prepared, heartbeat, session = documents()
+    start = 1794268800
+    assert not rollout.ready(heartbeat, session, prepared, start, start + 3, observation=tmp_path)
+    heartbeat["feed_path"] = str(tmp_path / "tetragon.jsonl")
+    assert rollout.ready(heartbeat, session, prepared, start, start + 3, observation=tmp_path)
+    assert not rollout.ready(heartbeat, session, prepared, start, start + 3)

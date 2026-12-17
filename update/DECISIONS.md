@@ -567,7 +567,7 @@ main9365a65b에서 새 브랜치를 만들고 승인된 #281 소스972783ea와 #
 - 2026-11-12 · 사용자 결정 10(M-A6 판본 적용표의 (d) 제안): 기준 판본 쪽 D4(인증 middleware 내부 관측, 영향 PLT-10·11)·D5(V0 profiler 관측, 영향 LIF-14)는 원인을 기록한 UNKNOWN으로 승인한다. PASS·NOT_APPLICABLE로 바꾸지 않는다. D1(V0 scheduler·캐시)·D2(V0 model runner·CUDA Graph)·D3(V0 다중 프로세스·executor)는 UNKNOWN을 승인하지 않고 "(c) 후속, 미구현"으로 둔다. 미구현 동안 해당 점검의 기준 쪽은 `ENGINE_VERSION_UNSUPPORTED`이며 MVP 완료로 세지 않는다([적용표](docs/dev-1/ma6-version-applicability.md) 12절). 결정 9·기준 판본 V0 유지·이미지 레이어 다운로드는 미결이다. · 오래 걸리는 V0 재설계를 MVP 공백으로 굳히지 않고 후속 구현 대상으로 남기기 위함이다.
 - 2026-11-12 · 사용자 결정 5(소스 검토 기록): MVP 동안 소스 검토 기록의 B 검토를 면제한다. 제품 소스를 바꾼 PR은 `tools/verify_req10_consumption.py --write`로 `release/reviewed-source.json`을 다시 만들고, A가 `tools/reviewed_manifest_receipts.json`에 검토 기록을 직접 넣으며 `reviewed_by`에 "B 검토 면제(사용자 결정 5, 2026-11-12)"를 밝힌다(#240·#246과 같은 방식). 나중에 병합하는 쪽이 목록과 기록을 다시 만든다. · B 검토 대기로 제품 소스 PR이 멈추지 않게 하면서, 면제 사실을 기록에 남기기 위함이다.
 
-- 2026-11-11 · PR #240의 종료 기록·원자료·검토 JSON·미통합 후보는 커밋 `451292db`에 보존하고 docs의 중복 사본 144개를 정리한다. 현행 상태·잔여·담당·정확 복원 명령은 `docs/gpu-b/CURRENT_HANDOFF.md`에 둔다. 원 FAIL/UNKNOWN·Ref·출처와 로컬/AWS 원본은 유지하며, 후보 복원은 실행 승인이나 제품 완료가 아니다.
+- 2026-11-11 · PR #240의 종료 기록·원자료·검토 JSON·미통합 후보는 커밋 `451292db`에 보존하고 docs의 중복 사본 144개를 정리한다. 현행 상태·잔여·담당·정확 복원 명령은 `3b0e3921:update/docs/gpu-b/CURRENT_HANDOFF.md`에 둔다. 원 FAIL/UNKNOWN·Ref·출처와 로컬/AWS 원본은 유지하며, 후보 복원은 실행 승인이나 제품 완료가 아니다.
 
 - 2026-11-01 · PACK31 원본은 reference/pack-seeds에 보존하고 현행 팩은 tools/regenerate_baseline_pack로 만든다. 복합 프로파일은 하위 수집별 세션을 따로 두고 결과만 모은다. · 파생 팩·과거 Ref를 현행 팩 변경과 분리하고 시간이 가까운 결과를 합치지 않기 위함이다.
 
@@ -1421,9 +1421,9 @@ code pin 준비는 공유cp312 pycache를읽지않고각고정인터프리터가
 
 - 2026-11-05 · 사용자 승인: 기존 서울 g6.2xlarge L4 한 장에서 신규 생산자2종과 A 단일 GPU 실측을 진행하며 EC2 상한 $8, 보존 EBS 별도. 시작 전 CI 성공·증거 반출·최종 stopped 확인을 요구했다. TP2 추가 GPU와 멀티모달 모델 선정/다운로드는 이 승인에 포함하지 않는다.
 - 2026-11-05 · 실측은 EXAMPLE/DRAFT 정책 범위이며 PASS를 기업 승인·원 질문 전체 완료로 확대하지 않는다. 정본 PACK32와 OBS-01/PLT-07 파생 DRAFT 결과를 구분한다. LIF-13 실제 서빙 소비자/daemon 추가 관측은 원 UNKNOWN EVD/RES를 대체하지 않는다.
-- 2026-11-06 · OBS-09 Kubernetes 경로는 CRI가 LF 앞 CR을 지우므로 `kubectl attach --quiet` stdout 바이트를 CRI 줄과 끝 CR 하나 차이·유일 연속 위치로 맞춘 경우에만 쓴다. 못 맞추면 UNKNOWN이며 파서·판정·정책은 그대로다. · [CRI 경계](docs/dev-1/obs09-cri-boundary.md).
+- 2026-11-06 · OBS-09 Kubernetes 경로는 CRI가 LF 앞 CR을 지우므로 `kubectl attach --quiet` stdout 바이트를 CRI 줄과 끝 CR 하나 차이·유일 연속 위치로 맞춘 경우에만 쓴다. 못 맞추면 UNKNOWN이며 파서·판정·정책은 그대로다. · CRI 경계 (당시 경로 `docs/dev-1/obs09-cri-boundary.md`).
 - 열린 질문(2026-11-06, OBS-09): CRI 로그를 줄 단위로 읽는 기업 수집기는 입력 LF를 진짜 접두사를 가진 별도 사건으로 볼 수 있다. 기업 수집 경로를 OBS-09 대상에 넣을지 기업 수집기 입력과 함께 정한다.
-- 2026-11-06 · 사용자 결정: REQ-11 생성 출력 귀속 오라클은 요청별 배타 allowed_token_ids(exclusive-allowed-token-ids-v1)로 하고, 판정 정의를 rev7·PACK-BASELINE@33으로 올려 보안 PASS 규칙을 둔다. 과거 팩·EVD/RES는 소급 변경하지 않는다. GPU 정책 초안과 OBS-01 파생 팩 seed도 33으로 옮긴다. · [출력 오라클](docs/dev-1/req11-output-oracle.md).
+- 2026-11-06 · 사용자 결정: REQ-11 생성 출력 귀속 오라클은 요청별 배타 allowed_token_ids(exclusive-allowed-token-ids-v1)로 하고, 판정 정의를 rev7·PACK-BASELINE@33으로 올려 보안 PASS 규칙을 둔다. 과거 팩·EVD/RES는 소급 변경하지 않는다. GPU 정책 초안과 OBS-01 파생 팩 seed도 33으로 옮긴다. · 출력 오라클 (당시 경로 `docs/dev-1/req11-output-oracle.md`).
 - 2026-11-06 · 사용자 결정: GPU 2장 실증(REQ-14 TP2·REQ-21)은 구성을 개발 담당이 정한다. 서울에 L4 2장 유형이 없어 g6.12xlarge(L4 4장 중 2장 사용, vCPU 48, 콘솔 표시 $5.65823/h)로 하고, 기존 인스턴스의 유형만 바꿔 같은 EBS·클러스터를 쓴다. G and VT 온디맨드 vCPU 할당량 8→48 증가를 15:50경 요청했다(승인 대기). 실행 비용 상한은 실행 전에 따로 승인받는다.
 - 2026-11-08 · 사용자 결정(권장안 일괄 승인): TP2는 g6.12xlarge 한 번 기동에 A+B 묶음, EC2 상한 $20(EBS 별도). REQ-16 모델은 Qwen2-VL-2B-Instruct를 그 세션 EC2 안에서 내려받는다. · [결정](docs/dev-1/user-decisions-20261108.md)
 - 2026-11-08 · 사용자 결정: P2-Q1은 당분간 시험 요청 제한(C)을 유지하고 단계 요약 행(A)을 `guard-gpu-common-input/2`로 구현한다(값 변화마다 끊고 첫·끝 행은 원 행, 상한 4,096 유지). P2-Q2 V2 logit bias는 관측값이 있으면 비교, 없으면 gap. 둘 다 미구현.

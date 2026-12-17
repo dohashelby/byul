@@ -229,6 +229,7 @@ def _bridge(before, after, at):
         "offset_lower_ms": lower,
         "offset_upper_ms": upper,
         "derivation": "bridged",
+        "bridge_version": 2,
         "max_drift_ppm": CLOCK_MAX_DRIFT_PPM,
         "constituent_evidence_sha256": sorted((before["evidence_sha256"], after["evidence_sha256"])),
     }

@@ -898,6 +898,17 @@ class FeedReconnectTests(unittest.TestCase):
         self.assertEqual([row["gap_id"] for row in self.gaps() if row["event"] == "gap_closed"], ["older", "newer"])
         self.assertEqual(self.group.reconnect_count, 2)
 
+    def test_clean_stop_is_recorded_until_next_healthy_generation(self) -> None:
+        with patch.object(self.helper, "_start", side_effect=self.fake_start):
+            self.supervisor.start_group(self.group, since=None)
+            self.supervisor.tick()
+            self.supervisor.stop()
+        opened, = self.gaps()
+        self.assertEqual(opened["event"], "gap_opened")
+        self.assertEqual(opened["cause"][0]["name"], "collector_stopped")
+        self.assertIsNotNone(opened["last_healthy_at"])
+        self.assertEqual(json.loads(self.group.heartbeat_path.read_text())["state"], "stopped")
+
     def test_restart_with_only_closed_gaps_adds_nothing(self) -> None:
         opened = {
             "schema": self.helper.GAP_SCHEMA,
@@ -982,6 +993,7 @@ class FeedReconnectTests(unittest.TestCase):
             self.supervisor.start_group(self.group, since=None)
         self.assertEqual(self.group.gap_path.read_text(), '{"event": "gap_opened"}\nnot-json\n')
         self.assertIsNone(self.group.last_gap)
+        self.assertEqual(self.heartbeat()["gap_journal_state"], "unknown")
 
     def test_gateway_reads_restart_closed_gap_metadata(self) -> None:
         self.helper._append_gap(

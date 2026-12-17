@@ -9,7 +9,10 @@ import json
 from pathlib import Path
 import re
 
-from serving_runtime.common.kube_context import validate_kube_context
+from serving_runtime.common.observation_cli import (
+    add_snapshot_output,
+)
+from serving_runtime.common.kube_context import add_cli_context, validate_kube_context
 from serving_runtime.enforcement.intent import parse_intent
 from serving_runtime.enforcement.tetragon import render_observation_manifests
 from tools.tetragon_trial import atomic_json
@@ -41,14 +44,14 @@ def prepare(intent_path: Path, image: str, output: Path, *, context=None):
     health["metadata"]["name"] = "runtime-tg-health-01"
     health["metadata"]["annotations"]["serving-runtime.local/rule-id"] = "TG-HEALTH-01"
     policies["tetragon-tg-health-01.json"] = health
-    sentinel = json.loads((ROOT / "deploy/lab/tetragon-sentinel.json").read_text())
+    sentinel = json.loads((ROOT / "lab/kind/tetragon-sentinel.json").read_text())
     sentinel["metadata"]["namespace"] = intent.namespace
     for container in (
         sentinel["spec"]["template"]["spec"]["initContainers"] + sentinel["spec"]["template"]["spec"]["containers"]
     ):
         container["image"] = image
     names = sorted(policy["metadata"]["name"] for policy in policies.values())
-    stream_service = (ROOT / "deploy/gpu-lab/host/byul-tetragon-stream.service").read_text()
+    stream_service = (ROOT / "lab/gpu-lab/host/byul-tetragon-stream.service").read_text()
     stream_service = re.sub(
         r"(?: --policy [a-z0-9.-]+)+", "".join(" --policy " + name for name in names), stream_service
     )
@@ -81,10 +84,10 @@ def prepare(intent_path: Path, image: str, output: Path, *, context=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--context", required=True)
+    add_cli_context(parser)
     parser.add_argument("--intent", type=Path, required=True)
     parser.add_argument("--sentinel-image", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    add_snapshot_output(parser)
     args = parser.parse_args()
     try:
         record = prepare(args.intent, args.sentinel_image, args.output, context=args.context)

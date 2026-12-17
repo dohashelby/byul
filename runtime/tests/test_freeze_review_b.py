@@ -81,6 +81,8 @@ class FreezeReviewBTests(unittest.TestCase):
             app = object.__new__(GatewayApp)
             app.config = SimpleNamespace(data_dir=root, engine_audit_dir=None, tetragon_identities_path=None,
                                          request_deadline_s=300)
+            # __new__ skips _init_backend, which resolves the effective deadline.
+            app.request_deadline_s = app.config.request_deadline_s
             app._tetragon_context = None
             for name in ("gateway_records.jsonl", "observations.jsonl"):
                 (path / name).touch()

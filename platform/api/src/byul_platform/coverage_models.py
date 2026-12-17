@@ -17,6 +17,17 @@ class CheckEvidenceRef(BaseModel):
     sha256: str | None = None
 
 
+class UpdateCheckExecution(BaseModel):
+    state: Literal["missing", "retired", "blocked", "bound"] = "missing"
+    basis: Literal["historical", "current"] | None = None
+    recorded_verdict: Literal["PASS", "FAIL", "UNKNOWN", "NOT_APPLICABLE"] | None = None
+    reason_codes: list[str] = Field(default_factory=list)
+    report_ref: dict | None = None
+    result_ref: dict | None = None
+    evidence_ref: dict | None = None
+    links: dict[str, str | None] = Field(default_factory=lambda: {"report": None, "evidence": None})
+
+
 class RuntimeCheckLink(BaseModel):
     framework_id: str
     question: str
@@ -26,9 +37,12 @@ class RuntimeCheckLink(BaseModel):
     condition: str
     limitation: str
     update: CheckPackLink
+    update_execution: UpdateCheckExecution = Field(default_factory=UpdateCheckExecution)
     observed_events: int
+    declared_events: int = 0
+    related_events: int = 0
     evidence_refs: list[CheckEvidenceRef]
-    observation_state: Literal["observed", "unobserved"]
+    observation_state: Literal["observed", "unobserved", "declared"]
 
 
 class RuntimeCheckCoverage(BaseModel):
@@ -41,3 +55,6 @@ class RuntimeCheckCoverage(BaseModel):
     truncated: bool
     source: SourceInfo
     source_windows: dict[str, RuntimeSourceWindow] = Field(default_factory=dict)
+    mapping_issues: list[dict] = Field(default_factory=list)
+
+    supporting_evidence: list[dict] = Field(default_factory=list)

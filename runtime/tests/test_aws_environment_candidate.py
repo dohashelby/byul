@@ -106,7 +106,7 @@ class EnvironmentCandidateTests(unittest.TestCase):
         (self.model / "tokenizer.json").write_text("tokenizer")
         (self.model / "weights.bin").write_bytes(b"weights")
         self.target = self.root / "target.json"
-        target = json.loads((ROOT / "deploy/gpu-lab/target.aws-lab.json").read_text())
+        target = json.loads((ROOT / "lab/gpu-lab/target.aws-lab.json").read_text())
         target["engine"]["image_digest"] = "sha256:" + "b" * 64  # declared; never used as observed
         self.target.write_text(json.dumps(target))
         self.args = SimpleNamespace(

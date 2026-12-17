@@ -16,8 +16,6 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import pytest
-
 from serving_runtime.gateway.app import GatewayApp
 from serving_runtime.config.config import MVPConfig
 from serving_runtime.devtools.mock_engine import MockEngine
@@ -152,6 +150,41 @@ class StreamingHttpTests(unittest.TestCase):
             wake.wait(0.02)
         return None
 
+    def test_live_revocation_wakes_stalled_stream_and_releases_slot(self):
+        from test_mvp_auth import auth_document, INFERENCE_TOKEN
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "auth.json"
+            config = auth_document()
+            path.write_text(json.dumps(config))
+            engine, gateway, data = self.start_pair(
+                engine_options={"stall_after_events": 1},
+                config_options={"auth_config_path": str(path), "max_concurrent_requests": 1,
+                                "stream_idle_timeout_s": 5, "relay_timeout_s": 5, "request_deadline_s": 8},
+            )
+            self.addCleanup(engine.release_stalled_streams)
+            connection = http.client.HTTPConnection(*gateway.address, timeout=2)
+            self.addCleanup(connection.close)
+            headers = {"Content-Type": "application/json", "Authorization": "Bearer " + INFERENCE_TOKEN}
+            connection.request("POST", "/v1/chat/completions", body(), headers)
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertTrue(response.readline().startswith(b"data:"))
+            config["principals"][0]["disabled"] = True
+            replacement = path.with_suffix(".next")
+            replacement.write_text(json.dumps(config))
+            replacement.replace(path)
+            final = self.final(data, response.getheader("X-Request-ID"), timeout=1.5)
+            self.assertIsNotNone(final)
+            self.assertEqual(final["decision"]["reason_code"], "AUTH_CHANGED")
+            self.assertNotIn(b"[DONE]", response.read())
+            config["principals"][0]["disabled"] = False
+            replacement.write_text(json.dumps(config))
+            replacement.replace(path)
+            other = http.client.HTTPConnection(*gateway.address, timeout=2)
+            self.addCleanup(other.close)
+            other.request("POST", "/v1/chat/completions", body(stream=False), headers)
+            self.assertEqual(other.getresponse().status, 200)
+
     def test_split_utf8_stream_is_forwarded_byte_for_byte(self) -> None:
         engine, gateway, data_dir = self.start_pair(engine_options={"split_writes": True, "stream_interval_s": 0.03})
         connection = http.client.HTTPConnection(*gateway.address, timeout=2)
@@ -187,12 +220,6 @@ class StreamingHttpTests(unittest.TestCase):
         phases = [record["phase"] for record in records if record["request_id"] == request_id]
         self.assertEqual(phases, ["started", "response_started", "final"])
 
-    @pytest.mark.xfail(
-        "sys.platform == 'linux'",
-        reason='Timing-dependent nonreading client can still hold its slot at the in-flight assertion',
-        raises=pytest.RaisesExc(AssertionError, match='2 != 1'),
-        strict=False,
-    )
     def test_nonreading_tcp_client_releases_slot_without_blocking_normal_requests(self) -> None:
         _, gateway, data_dir = self.start_pair(
             engine_options={"stream_events": 2000, "stream_interval_s": 0},
@@ -259,8 +286,18 @@ class StreamingHttpTests(unittest.TestCase):
                                              "mock response")
                             return response.getheader("X-Request-ID")
 
-                self.assertNotEqual(normal_request(), request_id)
+                # Receiving a complete HTTP body precedes the handler's finally block.
+                # Wait for that request to finish while the first socket stays blocked.
+                normal_id = normal_request()
+                self.assertNotEqual(normal_id, request_id)
+                normal_final = self.final(data_dir, normal_id, timeout=1)
+                self.assertIsNotNone(normal_final)
+                self.assertEqual(normal_final["final_outcome"], "completed")
+                deadline = time.monotonic() + 0.5
+                while gateway.status()["concurrency"]["in_flight"] == 2 and time.monotonic() < deadline:
+                    time.sleep(0.005)
                 self.assertEqual(gateway.status()["concurrency"]["in_flight"], 1)
+                self.assertFalse(finished_blocked_write.is_set())
                 self.assertTrue(finished_blocked_write.wait(3))
                 final = self.final(data_dir, request_id, timeout=4)
                 self.assertIsNotNone(final)

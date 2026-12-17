@@ -2,7 +2,9 @@
 
 from collections.abc import Iterable
 from datetime import datetime, timezone
+import hashlib
 import json
+import re
 import os
 from pathlib import Path
 import stat
@@ -21,7 +23,9 @@ KV_HEARTBEAT_COUNTERS = (
     "kv_prefix_publish_decode", "kv_prefix_publish_no_full_prompt", "kv_prefix_publish_block_skipped",
     "kv_prefix_confirm_ineligible", "kv_prefix_confirm_block_changed", "kv_prefix_confirm_invalid_id",
 )
-AUDIT_HEARTBEAT_OPTIONAL_COUNTERS = (*KV_HEARTBEAT_COUNTERS, "sglang_hook_errors", "vllm_hook_errors")
+AUDIT_HEARTBEAT_OPTIONAL_COUNTERS = (
+    *KV_HEARTBEAT_COUNTERS, "sglang_hook_errors", "vllm_hook_errors", "rotation_count",
+)
 AUDIT_SPAN_LOSS_KIND = "audit_span_loss"
 AUDIT_SPAN_LOSS_SCHEMA = "runtime-audit-span-loss/1.0"
 
@@ -42,7 +46,10 @@ def parse_audit_heartbeat(data: bytes) -> dict:
     if pod_uid is not None and (not isinstance(pod_uid, str) or len(pod_uid) > 128):
         raise ValueError("invalid audit writer Pod UID")
     dependencies = _parse_dependencies(row.get("dependencies"))
+    generation = row.get("rotation_generation")
     return {
+        **({"rotation_generation": generation}
+           if isinstance(generation, str) and re.fullmatch(r"[a-f0-9]{32}", generation) else {}),
         **({"dependencies": dependencies} if dependencies is not None else {}),
         **{key: row[key] for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS
            if type(row.get(key)) is int and row[key] >= 0},
@@ -118,12 +125,22 @@ def collect_audit_writer_health(directory: str | Path, *, now: datetime | None =
     state = "unavailable"
     if writers:
         state = "degraded" if any(row["state"] == "degraded" for row in writers) else "ok"
+    rotation_writers = [row for row in writers if "rotation_count" in row]
+    generations = sorted({row["rotation_generation"] for row in rotation_writers if "rotation_generation" in row})
+    complete_generations = bool(writers) and len(generations) == len(writers)
     return {
         "state": state, "writers": writers,
         "audit_storage_bytes": _storage_bytes(Path(directory)),
         "rotation_profiles": [{"max_bytes": size, "backup_count": backups} for size, backups in rotations],
         **{key: sum(row[key] for row in writers if key in row)
-           for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS if any(key in row for row in writers)},
+           for key in AUDIT_HEARTBEAT_OPTIONAL_COUNTERS
+           if key != "rotation_count" and any(key in row for row in writers)},
+        "rotation_count": sum(row["rotation_count"] for row in rotation_writers)
+        if writers and len(rotation_writers) == len(writers) else None,
+        "rotation_generation_sha256": hashlib.sha256("".join(generations).encode("ascii")).hexdigest()
+        if complete_generations else None,
+        "rotation_reporting_writers": len(rotation_writers),
+        "fresh_writers": len(writers),
         "dropped_spans": sum(row["dropped_spans"] for row in writers) if writers else None,
         "stale_writers": stale, "invalid_heartbeats": invalid,
     }

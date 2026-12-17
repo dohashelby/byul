@@ -364,6 +364,7 @@ class VllmProvider(EngineProvider):
             base["cpu"] = env.runtime.cpu.model_dump(mode="json")
         if env.runtime.platform:
             base["platform"] = env.runtime.platform
+        generation_readiness.startup_timeout(base)
         generation_readiness.profile(base)  # Explicit startup generation is opt-in and bounded-GPU-only.
         launch = self.launch_plan(base)  # Pure option validation before any engine resources are created.
         if base.get("launch_profile") == BOUNDED_LAUNCH_PROFILE:
@@ -384,9 +385,6 @@ class VllmProvider(EngineProvider):
                 raise ValueError("GPU_PARALLEL_LAYOUT_MISMATCH: tensor_parallel_size must use every assigned GPU")
             if launch.limits.shm_bytes is None:
                 raise ValueError("GPU_CONTAINER_RESOURCE_LIMITS_REQUIRED: gpu-bounded needs resources.shm_bytes")
-            ready_timeout = base.get("ready_timeout", 600)
-            if type(ready_timeout) not in (int, float) or not 0 < ready_timeout <= 3600:
-                raise ValueError("bounded GPU ready_timeout must be positive and at most 3600 seconds")
             # Retain the host path only as launch input; its contents are identified
             # by inventory, while argv uses a stable container path.
             base["models_dir"] = str(model_dir.resolve())

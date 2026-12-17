@@ -15,6 +15,7 @@ from typing import Callable, Any
 
 from serving_runtime.enforcement.sync import digest as spec_digest
 from serving_runtime.enforcement.tetragon import comparable_spec
+from serving_runtime.common.kube_context import sensor_exec, sensor_namespace
 
 
 @dataclass(frozen=True)
@@ -48,15 +49,7 @@ def _kubectl(context: str, namespace: str) -> list[str]:
 
 
 def _tetra(context: str, tetragon_namespace: str, *args: str) -> list[str]:
-    return _kubectl(context, tetragon_namespace) + [
-        "exec",
-        "daemonset/tetragon",
-        "-c",
-        "tetragon",
-        "--",
-        "tetra",
-        *args,
-    ]
+    return sensor_exec(context, tetragon_namespace, *args)
 
 
 def _try_run(run: Callable[[list[str]], Any], command: list[str]) -> Any | None:
@@ -107,7 +100,7 @@ def _switch_mode(
     policy_name: str,
     target_mode: str,
     *,
-    tetragon_namespace: str = "kube-system",
+    tetragon_namespace: str,
     run: Callable[[list[str]], Any] = _run,
     expected_policy: ModePolicyIdentity | None = None,
     expected_current_mode: str | None = None,
@@ -201,7 +194,7 @@ def switch_mode(
     policy_name: str,
     target_mode: str,
     *,
-    tetragon_namespace: str = "kube-system",
+    tetragon_namespace: str | None = None,
     run: Callable[[list[str]], Any] = _run,
     history_path: str | Path | None = None,
     expected_policy: ModePolicyIdentity | None = None,
@@ -213,7 +206,7 @@ def switch_mode(
         policy_namespace,
         policy_name,
         target_mode,
-        tetragon_namespace=tetragon_namespace,
+        tetragon_namespace=sensor_namespace(tetragon_namespace),
         run=run,
         expected_policy=expected_policy,
         expected_current_mode=expected_current_mode,
@@ -284,7 +277,7 @@ def replace_after_load(
     *,
     expected_mode: str,
     verify_effect: Callable[[dict], bool],
-    tetragon_namespace: str = "kube-system",
+    tetragon_namespace: str | None = None,
     run: Callable[[list[str]], Any] = _run,
     load_timeout_s: float = 10.0,
     poll_interval_s: float = 0.2,
@@ -298,6 +291,7 @@ def replace_after_load(
     evaluator for enforcement. Exceptions or missing evidence keep the old one.
     This helper verifies the selected single agent, like switch_mode.
     """
+    tetragon_namespace = sensor_namespace(tetragon_namespace)
     if not (0 < load_timeout_s <= 30 and 0 < poll_interval_s <= 1):
         raise ValueError("replacement load wait must be bounded to at most 30 seconds")
     document = json.loads(Path(new_manifest).read_text(encoding="utf-8"))

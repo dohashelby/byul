@@ -2,7 +2,7 @@
 # 나머지37은 항목별 실연결/관측/입력/TP2 잔여이며, 새코드37건·새GPU시험37건이라는 뜻이 아니다.
 # 원43ID/소유권/판정/정확Ref/자료출처를 유지. DONE은 전체질문 PASS나 모든 세부분기·공식 판정 완료가 아니다.
 # 새4범위는 LAB실행·제품/증거검증 또는 명시 제외범위+UNKNOWN 조건으로 근거 갱신했다.
-# 최신 근거: https://github.com/dohashelby/byul/blob/451292dbdae4013f9437537c608a1e9f7205b792/update/docs/gpu-b/consolidation-20261106/lab43-current-20261110.json 및 docs/gpu-b/CURRENT_HANDOFF.md.
+# 최신 근거: https://github.com/dohashelby/byul/blob/451292dbdae4013f9437537c608a1e9f7205b792/update/docs/gpu-b/consolidation-20261106/lab43-current-20261110.json 및 3b0e3921:update/docs/gpu-b/CURRENT_HANDOFF.md.
 # 후속 B1/B2 소비자 코드·CPU 검증/B4 준비: docs/gpu-b/consolidation-20261106/B12_B4_INTEGRATION.md
 # 아래 note의 기준37c284d9 연결 대기는 수신 시점 스냅샷이다. 새 코드로 state/원 판정/실측 완료 수를 자동 변경하지 않는다.
 # 2026-11-08 B1/B2/B4 수신/연결 대조 기준: 37c284d91286dbcf2483f8fa654d2e50f32f9d38

@@ -49,19 +49,28 @@ GPU_UNIT = "serving-runtime-gpu-status.service"
 # hosts the Gateway, its records and the API-based collectors; "engine" is the GPU
 # node and keeps only the GPU status collector. "all" is the single-node install.
 ROLES = ("all", "control", "engine")
-COPY = ("src", "tools", "labtools", "deploy", "pyproject.toml", "README.md")
+COPY = ("src", "tools", "deploy", "pyproject.toml", "README.md")
 PATH = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 DEFAULTS = {
+    "SENSOR_NAMESPACE": "kube-system",
+    "ENGINE_SELECTOR": "app=serving-engine",
+    "MONITOR_POLICIES": "",
+    "GATEWAY_DEPLOYMENT": "serving-gateway",
+    "GATEWAY_PORT": "8080",
+    "TETRAGON_DAEMONSET": "tetragon",
+    "TETRAGON_CONTAINER": "tetragon",
+    "TETRAGON_SELECTOR": "app.kubernetes.io/name=tetragon",
     "PLATFORM_CA_FILE": "",
+    "GATEWAY_UID": "10000",
     "GATEWAY_DATA_GID": "10000",
     "OBSERVE_GID": "10010",
-    "OBSERVATION_USER": "ubuntu",
     "CACHE_SETTINGS_FILE": "",
     "CACHE_SETTINGS_SHA256": "",
     "CACHE_KUBECONFIG_FILE": "",
     "CACHE_KUBECTL": "/usr/local/bin/kubectl",
 }
 REQUIRED = {
+    "OBSERVATION_USER",
     "CONTEXT",
     "NAMESPACE",
     "SERVER_ID",
@@ -150,7 +159,22 @@ def input_bytes(path, *, private=False):
         owners.add(int(sudo_uid))
     require(info.st_uid in owners and not info.st_mode & 0o022, "입력 소유자 또는 쓰기 권한이 안전하지 않습니다.")
     require(not private or not info.st_mode & 0o077, "비밀 입력은 0600이어야 합니다.")
-    return path.read_bytes()
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    with os.fdopen(fd, "rb") as source:
+        opened = os.fstat(source.fileno())
+        require(os.path.samestat(info, opened) and info.st_mode == opened.st_mode
+                and info.st_uid == opened.st_uid, "입력 파일 또는 권한이 변경됐습니다.")
+        data = source.read(info.st_size + 1)
+        require(len(data) == info.st_size, "입력 크기가 변경됐습니다.")
+        return data
+
+
+def service_input(config, key):
+    data = input_bytes(config[key], private=key in {"AGENT_TOKEN_FILE", "VIEWER_ENV_FILE"})
+    # The standalone installer runs before Runtime is importable.
+    if key == "AGENT_TOKEN_FILE":
+        require(re.fullmatch(rb"[!-~]+(?:\r?\n)?", data), "에이전트 토큰에 공백 없는 ASCII 한 줄이 필요합니다.")
+    return data
 
 
 def load_config(path, role="all"):
@@ -166,15 +190,38 @@ def load_config(path, role="all"):
         seen.add(key)
     # An engine node runs no agent and never reads Kubernetes or the platform, so it
     # needs none of the platform inputs; everything it does use is still validated.
-    required = set() if role == "engine" else REQUIRED
+    required = {"OBSERVATION_USER"} if role == "engine" else REQUIRED
+    require(config.get("OBSERVATION_USER"), "OBSERVATION_USER에 관측 폴더를 소유할 계정을 지정하세요.")
     require(all(config.get(key) for key in required), "필수 설정이 누락됐습니다.")
     for key in ("CONTEXT", "SERVER_ID", "OBSERVATION_USER"):
         if config.get(key) or key in required:
             require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", config[key]), "식별자 형식이 잘못됐습니다.")
+    dns_label = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
+    for key in ("SENSOR_NAMESPACE", "TETRAGON_CONTAINER"):
+        require(dns_label.fullmatch(config[key]), f"{key} 형식이 잘못됐습니다.")
+    for key in ("TETRAGON_DAEMONSET", "GATEWAY_DEPLOYMENT"):
+        name = config[key]
+        require(len(name) <= 253 and all(dns_label.fullmatch(part) for part in name.split(".")),
+                f"{key} 형식이 잘못됐습니다.")
+    selector = config["ENGINE_SELECTOR"]
+    require(len(selector) <= 1024 and all(
+        re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9./_-]*=[A-Za-z0-9][A-Za-z0-9._-]*", pair)
+        for pair in selector.split(",")
+    ), "ENGINE_SELECTOR에 쉼표로 구분한 key=value 목록이 필요합니다.")
+    policies = monitor_policies(config)
+    require(len(policies) == len(set(policies)) and all(
+        len(name) <= 253 and all(dns_label.fullmatch(part) for part in name.split("."))
+        for name in policies
+    ), "MONITOR_POLICIES에 중복 없는 정책 이름이 필요합니다.")
+    port = config["GATEWAY_PORT"]
+    require(re.fullmatch("[1-9][0-9]{0,4}", port) and int(port) <= 65535, "GATEWAY_PORT 형식이 잘못됐습니다.")
+    require(re.fullmatch(r"[A-Za-z0-9_.=/,-]{1,253}", config["TETRAGON_SELECTOR"]),
+            "TETRAGON_SELECTOR 형식이 잘못됐습니다.")
     if config.get("NAMESPACE") or "NAMESPACE" in required:
         require(
             re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", config["NAMESPACE"]), "namespace 형식이 잘못됐습니다."
         )
+    require(re.fullmatch(r"[1-9][0-9]{0,8}", config["GATEWAY_UID"]), "Gateway UID가 잘못됐습니다.")
     for key in ("GATEWAY_DATA_GID", "OBSERVE_GID"):
         require(re.fullmatch(r"[1-9][0-9]{0,8}", config[key]) and int(config[key]) < 2**31, "그룹 번호가 잘못됐습니다.")
     require(config["GATEWAY_DATA_GID"] != config["OBSERVE_GID"], "공유 그룹은 달라야 합니다.")
@@ -194,7 +241,7 @@ def load_config(path, role="all"):
     for key in ("AGENT_TOKEN_FILE", "VIEWER_ENV_FILE", "KUBECONFIG_FILE", "PLATFORM_CA_FILE"):
         if config.get(key):
             require(re.fullmatch(r"/[A-Za-z0-9_./+-]+", config[key]), "입력 경로 형식이 잘못됐습니다.")
-            input_bytes(config[key], private=key in {"AGENT_TOKEN_FILE", "VIEWER_ENV_FILE"})
+            service_input(config, key)
     cache = [config[key] for key in ("CACHE_SETTINGS_FILE", "CACHE_SETTINGS_SHA256", "CACHE_KUBECONFIG_FILE")]
     require(not any(cache) or all(cache), "캐시 관측 설정·해시·전용 kubeconfig를 함께 지정하세요.")
     if all(cache):
@@ -226,34 +273,89 @@ def selected_units(config, role="all"):
     return role_units(role) + (("byul-cache-observer.service",) if cache else ())
 
 
+def monitor_policies(config):
+    value = config["MONITOR_POLICIES"]
+    return value.split(",") if value else []
+
+
+def status_scope(config):
+    args = ["--engine-selector", config["ENGINE_SELECTOR"]]
+    for name in monitor_policies(config):
+        args.extend(["--require-policy", name])
+    return args
+
+
+def _directive(text, key, value):
+    pattern = rf"^{key}=.*$"
+    result, count = re.subn(pattern, lambda _: f"{key}={value}", text, flags=re.M)
+    require(count == 1, f"서비스 설정 {key} 항목이 하나여야 합니다.")
+    return result
+
+
+def _unit_command(text, name, config, execute):
+    commands = [line.removeprefix("ExecStart=") for line in text.splitlines() if line.startswith("ExecStart=")]
+    require(len(commands) == 1, "서비스 시작 명령이 하나여야 합니다.")
+    # These templates contain single-token values only. Never run a shell to expand them.
+    args = commands[0].split()
+
+    def option(key, replacement=None):
+        require(args.count(key) == 1 and not any(x.startswith(key + "=") for x in args),
+                f"서비스 인자 {key} 항목이 하나여야 합니다.")
+        index = args.index(key) + 1
+        if replacement is not None:
+            require(index < len(args) and not args[index].startswith("-"), f"서비스 인자 {key} 값이 없습니다.")
+            args[index] = replacement
+        return index - 1
+
+    option("--context", config["CONTEXT"])
+    if name == "serving-runtime-tetragon-status.service":
+        index = option("--expected-policies")
+        require("--engine-selector" not in args and "--require-policy" not in args, "상태 수집 범위가 중복됩니다.")
+        args[index:index] = status_scope(config)
+    else:
+        option("--namespace", config["NAMESPACE"])
+    if name == "serving-runtime-monitor-window.service":
+        option("--trusted-owner-uid", config["GATEWAY_UID"])
+        index = option("--policy")
+        if policies := monitor_policies(config):
+            args[index:index + 2] = [item for policy in policies for item in ("--policy", policy)]
+    if name == AGENT_UNIT:
+        keys = {arg.partition("=")[0] for arg in args}
+        require(not {"--execute", "--sensor-namespace", "--ca-file", "--lab-self-approval"}.intersection(keys),
+                "에이전트 시작 명령에 허용되지 않은 사전 설정이 있습니다.")
+        index = option("--server", config["SERVER_ID"])
+        args[index:index] = ["--sensor-namespace", config["SENSOR_NAMESPACE"]]
+        index = option("--dry-run")
+        if execute:
+            args[index] = "--execute"
+        index = option("--sudo-bundle-apply")
+        if config["PLATFORM_CA_FILE"]:
+            args[index:index] = ["--ca-file", "/etc/serving-runtime/platform-ca.pem"]
+    return " ".join(args)
+
+
 def render(config, execute=False, role="all"):
     """Return artifacts in memory; never echo rendered configuration."""
     result = {}
     for name in role_units(role):
         text = (SOURCE / "deploy/agent" / name).read_text()
-        if role != "engine":
-            text = text.replace("lab-context", config["CONTEXT"])
-            text = text.replace("--namespace serving", "--namespace " + config["NAMESPACE"])
-            text = text.replace("--server server-01", "--server " + config["SERVER_ID"])
-        text = re.sub(
-            r"^SupplementaryGroups=.*$",
-            "SupplementaryGroups=" + config["GATEWAY_DATA_GID"] + " " + config["OBSERVE_GID"],
-            text,
-            flags=re.M,
-        )
-        if name == "serving-runtime-agent.service":
-            if execute:
-                text = text.replace(" --dry-run", " --execute")
-            if config["PLATFORM_CA_FILE"]:
-                text = text.replace(
-                    " --sudo-bundle-apply", " --ca-file /etc/serving-runtime/platform-ca.pem --sudo-bundle-apply"
-                )
+        text = _directive(text, "SupplementaryGroups", config["GATEWAY_DATA_GID"] + " " + config["OBSERVE_GID"])
+        if name != GPU_UNIT:
+            text = _directive(text, "ExecStart", _unit_command(text, name, config, execute))
+        if name in ("serving-runtime-tetragon-status.service", AGENT_UNIT):
+            variables = "".join(f"Environment=BYUL_{key}={config[key]}\n" for key in (
+                "SENSOR_NAMESPACE", "TETRAGON_DAEMONSET", "TETRAGON_CONTAINER", "TETRAGON_SELECTOR",
+            ))
+            require(text.count("[Service]\n") == 1, "서비스 섹션이 하나여야 합니다.")
+            text = text.replace("[Service]\n", "[Service]\n" + variables)
+        if name == "serving-runtime-tetragon-status.service":
+            text = _directive(text, "Environment=BYUL_ENGINE_NAMESPACE", config["NAMESPACE"])
         result[name] = text.encode()
     if role == "engine":
         return result
     if config["CACHE_SETTINGS_FILE"]:
         text = (SOURCE / "deploy/byul-cache-observer.service").read_text()
-        text = text.replace("Group=10000", "Group=" + config["GATEWAY_DATA_GID"])
+        text = _directive(text, "Group", config["GATEWAY_DATA_GID"])
         result["byul-cache-observer.service"] = text.encode()
         result["cache-observer.env"] = (
             "CACHE_SETTINGS=/etc/serving-runtime/cache-observer.json\n"
@@ -272,12 +374,22 @@ def render(config, execute=False, role="all"):
     # Validated identifiers contain only letters/digits/_.-; only '.' is an ERE
     # metacharacter here. sudoers argument regexes need no extra backslash layer.
     context = config["CONTEXT"].replace(".", r"\.")
+    endpoint = r"--status-url http\://127\.0\.0\.1\:"
+    require(text.count(endpoint + "8080 ") == 1, "sudoers Gateway 주소를 확인하세요.")
+    require(text.count("--context lab-context --namespace serving ") == 1
+            and text.count("--context ") == text.count("--namespace ") == 1, "sudoers 적용 범위를 확인하세요.")
+    target = config["GATEWAY_DEPLOYMENT"].replace(".", r"\.")
+    text = text.replace(endpoint + "8080 ", endpoint + config["GATEWAY_PORT"] + " --gateway-deployment " + target + " ")
     result["sudoers"] = (
         text.replace("--context lab-context", "--context " + context)
         .replace("--namespace serving", "--namespace " + config["NAMESPACE"])
         .encode()
     )
-    result["agent.env"] = ("PLATFORM_URL=" + config["PLATFORM_URL"] + "\n").encode()
+    result["agent.env"] = (
+        f"PLATFORM_URL={config['PLATFORM_URL']}\n"
+        f"BYUL_GATEWAY_DEPLOYMENT={config['GATEWAY_DEPLOYMENT']}\n"
+        f"BYUL_GATEWAY_PORT={config['GATEWAY_PORT']}\n"
+    ).encode()
     return result
 
 
@@ -443,6 +555,11 @@ def validate_baseline(path, config):
         "baseline은 monitor 정책만 허용합니다.",
     )
 
+    expected = set(monitor_policies(config))
+    if expected:
+        actual = {p["name"] for p in value["policies"] if p["namespace"] == config["NAMESPACE"]}
+        require(expected <= actual, "baseline에서 운영 namespace의 지정 감시 정책을 확인할 수 없습니다.")
+
 
 def group_check(name, gid):
     setting = {"serving-bundles": "GATEWAY_DATA_GID", "serving-observe": "OBSERVE_GID"}[name]
@@ -533,6 +650,7 @@ def preflight(config, args):
         secure_target(target.parent if target == STATE else target)
     for target in (OBSERVATION,) if engine else (STATE, OBSERVATION, DATA):
         plain_path(target)
+    _legacy_development_files()
     for name in COPY:
         source = SOURCE / name
         paths = [source, *source.rglob("*")] if source.is_dir() else [source]
@@ -606,18 +724,70 @@ def install_accounts(config):
     return account
 
 
+DEVELOPMENT_PATHS = (
+    "tools/tetragon_trial.py", "tools/tetragon_exec_trial.py", "tools/tetragon_exec_demo.py",
+    "tools/trial_cli.py", "tools/tetragon_exec_probe.py", "tools/prepare_tetragon_deployment.py",
+    "deploy/gateway/customer/reproduction", "src/serving_runtime/operations/lab_profile.py",
+    "src/serving_runtime/devtools", "src/serving_runtime/audit_plugin/lab_adapter.py",
+    "src/serving_runtime/cli/demo.py", "src/serving_runtime/gateway/development.py",
+)
+
+
+def _legacy_development_files():
+    found = []
+    for relative in DEVELOPMENT_PATHS:
+        path = plain_path(DEST / relative)
+        if not path.exists():
+            continue
+        require(path.name != "lab_profile.py", "설치 대상에 LAB 전용 승인 모듈이 있습니다.")
+        secure_target(path)
+        require(path.is_file() if path.suffix == ".py" else path.is_dir(),
+                "설치 대상의 개발 전용 항목 형식이 다릅니다.")
+        found.append(path)
+    return found
+
+
+def _archive_development_files():
+    legacy = _legacy_development_files()
+    if not legacy:
+        return
+    # Keep old, root-owned development modules out of both import roots.
+    backup = Path(tempfile.mkdtemp(prefix="byul-development-", dir=DEST.parent))
+    for path in legacy:
+        saved = backup / path.relative_to(DEST)
+        saved.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        path.rename(saved)
+
+
+def installable_source(path):
+    relative = path.relative_to(SOURCE)
+    return ("__pycache__" not in relative.parts and path.suffix != ".pyc"
+            and not any(relative.is_relative_to(item) for item in DEVELOPMENT_PATHS))
+
+
+def _install_tree(origin, name):
+    source = origin / name
+    for path in [source, *sorted(source.rglob("*"))] if source.is_dir() else [source]:
+        relative = path.relative_to(origin)
+        if not installable_source(SOURCE / relative):
+            continue
+        destination = DEST / relative
+        if path.is_dir():
+            directory(destination)
+        else:
+            write_file(destination, path.read_bytes(), mode=0o755 if path.stat().st_mode & 0o111 else 0o644)
+
+
 def install_code():
     directory(DEST)
-    for name in COPY:
-        source = SOURCE / name
-        for path in [source, *sorted(source.rglob("*"))] if source.is_dir() else [source]:
-            if "__pycache__" in path.parts or path.suffix == ".pyc":
-                continue
-            target = DEST / path.relative_to(SOURCE)
-            if path.is_dir():
-                directory(target)
-            else:
-                write_file(target, path.read_bytes(), mode=0o755 if path.stat().st_mode & 0o111 else 0o644)
+    with tempfile.TemporaryDirectory(prefix="byul-host-") as temp:
+        staged = Path(temp) / "src/serving_runtime"
+        run([sys.executable, "-I", "-B", SOURCE / "deploy/gateway/customer/product_source.py",
+             SOURCE / "src/serving_runtime", staged])
+        _archive_development_files()
+        for name in COPY:
+            origin = Path(temp) if name == "src" else SOURCE
+            _install_tree(origin, name)
     venv = DEST / ".venv"
     plain_path(venv)
     if not venv.exists():
@@ -649,7 +819,8 @@ def install_code():
             "-B",
             "-c",
             "import serving_runtime, tools.tetragon_status, tools.tetragon_monitor_window, tools.gpu_status; "
-            "import sys; assert sys.version_info >= (3,12)",
+            "from serving_runtime.operations.agent import ALLOW_SELF_APPROVAL; "
+            "import sys; sys.exit(1 if ALLOW_SELF_APPROVAL or sys.version_info < (3,12) else 0)",
         ]
     )
 
@@ -676,7 +847,7 @@ def install_files(config, account, artifacts, role="all"):
         ):
             write_file(
                 ETC / name,
-                input_bytes(config[key], private=key != "KUBECONFIG_FILE"),
+                service_input(config, key),
                 uid=uid,
                 gid=account.pw_gid,
                 mode=mode,
@@ -716,8 +887,8 @@ def prepare_engine_folders(config, account):
     observer = pwd.getpwnam(config["OBSERVATION_USER"])
     directory(OBSERVATION, observer.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
     directory(OBSERVATION / "gpu-status", account.pw_uid, int(config["OBSERVE_GID"]), 0o2750)
-    directory(OBSERVATION / "engine-audit", 10000, int(config["OBSERVE_GID"]), 0o2750)
-    directory(Path("/srv/serving/runtime/management-access"), 10000, int(config["OBSERVE_GID"]), 0o2750)
+    directory(OBSERVATION / "engine-audit", int(config["GATEWAY_UID"]), int(config["OBSERVE_GID"]), 0o2750)
+    directory(Path("/srv/serving/runtime/management-access"), int(config["GATEWAY_UID"]), int(config["OBSERVE_GID"]), 0o2750)
     run(["sudo", "-u", "runtime-agent", "--", "test", "-r", OBSERVATION])
     print("6–7/9 엔진 노드 관측 폴더(gpu-status) 준비 완료")
 
@@ -749,8 +920,7 @@ def prepare_shared_folders(config, account):
             int(config["OBSERVE_GID"]),
             0o2750,
         )
-    # The Gateway UID is 10000, independently of its configured data GID.
-    directory(DATA, 10000, int(config["GATEWAY_DATA_GID"]), 0o750)
+    directory(DATA, int(config["GATEWAY_UID"]), int(config["GATEWAY_DATA_GID"]), 0o750)
     for path in (ETC / "kubeconfig", ETC / "viewer.env", OBSERVATION, DATA):
         run(["sudo", "-u", "runtime-agent", "--", "test", "-r", path])
 
@@ -773,6 +943,11 @@ def capture_baseline(config, capture):
                 "--",
                 "env",
                 f"KUBECONFIG={ETC}/kubeconfig",
+                f"BYUL_ENGINE_NAMESPACE={config['NAMESPACE']}",
+                f"BYUL_SENSOR_NAMESPACE={config['SENSOR_NAMESPACE']}",
+                f"BYUL_TETRAGON_DAEMONSET={config['TETRAGON_DAEMONSET']}",
+                f"BYUL_TETRAGON_CONTAINER={config['TETRAGON_CONTAINER']}",
+                f"BYUL_TETRAGON_SELECTOR={config['TETRAGON_SELECTOR']}",
                 "/bin/sh",
                 "-c",
                 'umask 022; cd /opt/byul/runtime || exit; exec "$@"',
@@ -789,6 +964,7 @@ def capture_baseline(config, capture):
                 STATE / "tetragon-state.json",
                 "--public-output",
                 OBSERVATION / "tetragon-status/tetragon-state.json",
+                *status_scope(config),
                 "--capture-baseline",
                 candidate,
             ]

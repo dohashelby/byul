@@ -7,6 +7,13 @@ import signal
 import sys
 import threading
 
+from serving_runtime.common.kube_context import add_cli_context
+from serving_runtime.common.observation_cli import add_observation_scope, add_runtime_data_dir
+
+
+def _add_intent_path(parser, *, required=True):
+    parser.add_argument("--intent", required=required, metavar="PATH")
+
 
 def add_parser(subparsers):
     commands = subparsers
@@ -17,8 +24,8 @@ def add_parser(subparsers):
     source.add_argument("--bundle-dir")
     source.add_argument("--existing")
     sync_parser.add_argument("--bundle-root", default="/srv/serving/bundles")
-    for flag in ("context", "namespace"):
-        sync_parser.add_argument("--" + flag, required=True)
+    add_cli_context(sync_parser, namespace=True)
+    sync_parser.add_argument("--sensor-namespace", default=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"))
     for flag in ("kubeconfig", "token-env-file", "status-url"):
         sync_parser.add_argument("--" + flag)
     sync_parser.add_argument("--components", nargs="+", choices=("tetragon", "cilium"), default=["tetragon"])
@@ -26,22 +33,21 @@ def add_parser(subparsers):
     sync_parser.add_argument("--execute", action="store_true")
     sync_parser.add_argument("--lock-file", default="/tmp/serving-runtime-enforcement.lock")
     render_parser = enforce_commands.add_parser("render", help="통제 의도에서 클러스터 미검증 JSON 후보 생성")
-    render_parser.add_argument("--intent", required=True, metavar="PATH")
+    _add_intent_path(render_parser)
     render_parser.add_argument("--out", required=True, metavar="DIR")
     ingest_parser = enforce_commands.add_parser("ingest", help="Hubble·Tetragon JSON Lines를 관측 기록으로 변환")
     ingest_parser.add_argument("--kind", required=True, choices=("hubble", "tetragon"))
     ingest_parser.add_argument("--input", required=True, metavar="FILE")
     ingest_parser.add_argument("--origin", required=True, choices=("synthetic", "real"))
-    ingest_parser.add_argument("--data-dir", required=True, metavar="DIR")
-    ingest_parser.add_argument("--intent", metavar="PATH")
-    ingest_parser.add_argument("--environment", metavar="NAME")
-    ingest_parser.add_argument("--run-id", metavar="ID")
+    add_runtime_data_dir(ingest_parser, required=True, metavar="DIR")
+    _add_intent_path(ingest_parser, required=False)
+    add_observation_scope(ingest_parser)
     ingest_parser.add_argument("--exceptions", metavar="PATH", help="승인 실행 예외(runtime-exec-exceptions/1.0)")
     ingest_parser.add_argument("--timeline", metavar="PATH", help="단계 시간표(runtime-phase-timeline/1.0)")
     cache_check_parser = enforce_commands.add_parser(
         "cache-check", help="캐시 세대 디렉터리의 소유자·권한·다른 세대를 점검(읽기 전용)"
     )
-    cache_check_parser.add_argument("--intent", required=True, metavar="PATH")
+    _add_intent_path(cache_check_parser)
     cache_check_parser.add_argument("--root", metavar="DIR", help="cache_root 대신 점검할 디렉터리(사본 점검용)")
     phase_signals_parser = enforce_commands.add_parser(
         "phase-signals",

@@ -246,7 +246,7 @@ class PolicyBundleVerificationTests(unittest.TestCase):
     def test_real_enforcement_intent_schema_is_verified_and_loaded(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             directory = _copy_bundle(Path(temporary))
-            intent = json.loads((ROOT / "deploy/gpu-lab/intent.aws-lab.json").read_text(encoding="utf-8"))
+            intent = json.loads((ROOT / "lab/gpu-lab/intent.aws-lab.json").read_text(encoding="utf-8"))
             intent["assets"]["cache_generation"]["image_id"] = "a" * 64
             intent["assets"]["cache_generation"]["compile_profile"] = "dev-profile-01"
             intent_path = directory / "intent.json"

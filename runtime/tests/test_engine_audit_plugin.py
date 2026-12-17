@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import queue
 import statistics
 import tempfile
 import threading
@@ -67,6 +68,12 @@ class EngineAuditPluginTests(unittest.TestCase):
                 net_key_extractor=_url_net_key,
             ),
         ]
+
+    def test_default_digest_identifies_plugin_entrypoint(self) -> None:
+        from serving_runtime.audit_plugin import plugin
+        with tempfile.TemporaryDirectory() as directory:
+            with AuditSpanWriter(Path(directory) / "audit.jsonl") as writer:
+                self.assertEqual(writer.plugin_sha256, compute_file_sha256(plugin.__file__))
 
     def test_stage_recording_privacy_and_idempotency(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -163,6 +170,7 @@ class EngineAuditPluginTests(unittest.TestCase):
                     for _ in range(15):
                         engine._tokenize_prompt("hello")
                 writer.flush()
+                self.assertGreater(writer.health_status()["rotation_count"], 0)
             self.assertTrue(log_path.exists())
             self.assertTrue(Path(f"{log_path}.1").exists())
             self.assertFalse(Path(f"{log_path}.3").exists())
@@ -192,6 +200,55 @@ class EngineAuditPluginTests(unittest.TestCase):
                     self.assertEqual(writer.dropped_spans, 1)
                 finally:
                     writer._queue = orig_q
+
+    def test_drain_propagates_unhandled_failure_with_shutdown_marker(self) -> None:
+        from serving_runtime.audit_plugin.plugin import WriterOptions
+
+        for recoverable in (False, True):
+            with self.subTest(recoverable=recoverable), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "engine_audit.jsonl"
+                with AuditSpanWriter(path, options=WriterOptions(async_write=False, batch_size=2)) as writer:
+                    pending = queue.Queue()
+                    pending.put("{}\n")
+                    pending.put(None)
+                    writer._queue = pending
+                    if recoverable:
+                        terminal_error = RuntimeError("loss accounting failed")
+                        with (
+                            patch.object(writer, "_write_lines_locked", side_effect=OSError("write failed")),
+                            patch.object(writer, "_note_drops_locked", side_effect=terminal_error),
+                            self.assertRaises(RuntimeError) as caught,
+                        ):
+                            writer._drain_loop()
+                    else:
+                        terminal_error = SystemExit(7)
+                        with (
+                            patch.object(writer, "_write_lines_locked", side_effect=terminal_error),
+                            self.assertRaises(SystemExit) as caught,
+                        ):
+                            writer._drain_loop()
+                    self.assertIs(caught.exception, terminal_error)
+                    self.assertEqual(pending.unfinished_tasks, 0)
+
+    def test_drain_finishes_batch_and_accounts_for_shutdown_marker(self) -> None:
+        from serving_runtime.audit_plugin.plugin import WriterOptions
+
+        contents = ('{"request_id":"recorded"}\n',)
+        for records, failure in (((), None), (contents, None), (contents, OSError("disk full"))):
+            with self.subTest(records=len(records), failure=failure), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "engine_audit.jsonl"
+                with AuditSpanWriter(path, options=WriterOptions(async_write=False, batch_size=2)) as writer:
+                    pending = queue.Queue()
+                    for line in records:
+                        pending.put(line)
+                    pending.put(None)
+                    writer._queue = pending
+                    with patch.object(writer, "_write_lines_locked", wraps=writer._write_lines_locked, side_effect=failure):
+                        writer._drain_loop()
+                    self.assertEqual(pending.unfinished_tasks, 0)
+                    self.assertEqual(writer.dropped_spans, len(records) if failure else 0)
+                    self.assertEqual(writer.healthy, failure is None)
+                self.assertEqual(path.read_text(), "" if failure else "".join(records))
 
     def test_async_write_failure_latches_unhealthy_and_rejects_subsequent_requests_fail_closed(self) -> None:
         from serving_runtime.audit_plugin.plugin import WriterOptions

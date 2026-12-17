@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import pytest
 
-from serving_runtime.gateway import request_flow as module
+from serving_runtime.gateway import request_flow as module, request_validation
 from serving_runtime.gateway.auth import AuthResult, Principal, CHAT_ROUTE, COMPLETIONS_ROUTE
 from serving_runtime.gateway.backend import BackendConfig
 from serving_runtime.gateway.cache_isolation import CacheSaltKey
@@ -19,7 +19,18 @@ from serving_runtime.policy.policy import Policy, PolicyState
 from serving_runtime.policy.policy_state import RevocationState
 
 
+def decision_contract(value):
+    # This fixture replaces the relay, so response inspection cannot have run.
+    # Assert that boundary explicitly, then retain the frozen public decision
+    # trace. Actual response proof is covered by producer/API regressions.
+    result = asdict(value)
+    assert result.pop("response_evidence") == {}
+    return result
+
+
 def normalized(value):
+    if isinstance(value, Decision):
+        return normalized(decision_contract(value))
     if is_dataclass(value):
         return normalized(asdict(value))
     if isinstance(value, bytes):
@@ -169,7 +180,7 @@ class Records(EventSource):
 
     def build(self, event, request_id, decision, **kwargs):
         self.event("build:" + event, request_id, decision, **kwargs)
-        return {"event": event, "request_id": request_id, "decision": asdict(decision), **kwargs}
+        return {"event": event, "request_id": request_id, "decision": decision_contract(decision), **kwargs}
 
     def append(self, record):
         self.event("append:" + record["event"], record)
@@ -259,6 +270,8 @@ class Relay(EventSource):
         return decision, b'{"answer":"test"}'
 
     def relay_stream(self, response, request_id, document, decision, acquired_at, callback, **kwargs):
+        if self.options.get("errors", []) != ["salt-no-principal"]:
+            assert callable(kwargs.pop("still_allowed"))
         self.event("relay_stream", request_id, document, decision, acquired_at, **kwargs)
         started = self.options.get("response_started", True)
         if started:
@@ -282,6 +295,7 @@ class Auth(EventSource):
     def __init__(self, events, options, principal):
         super().__init__(events, options)
         self.principal = principal
+        self.principals = (principal,) if principal else ()
         self.state = "not_configured" if principal is None else "ok"
 
     def authenticate(self, authorization):
@@ -405,7 +419,7 @@ def observe(options):
         lambda target: ("TARGET_TEST_HOLD", "test target conflict") if "hold" in errors else None,
         cache_salt_key=key,
     )
-    real_evaluate, real_validate = module.evaluate_policy, module.validate_request
+    real_evaluate, real_validate = module.evaluate_policy, request_validation.validate_request
 
     def evaluate(*args, **kwargs):
         events.append(["evaluate_policy"])
@@ -429,7 +443,7 @@ def observe(options):
             return {"ready": True}
         return module_isolation(*args, **kwargs)
 
-    module_isolation = module.isolation_status
+    module_isolation = request_validation.isolation_status
 
     def clock():
         value = (
@@ -456,8 +470,9 @@ def observe(options):
 
     with ExitStack() as stack:
         stack.enter_context(patch.object(module, "evaluate_policy", evaluate))
-        stack.enter_context(patch.object(module, "validate_request", validate))
-        stack.enter_context(patch.object(module, "isolation_status", isolation))
+        stack.enter_context(patch.object(request_validation, "evaluate_policy", evaluate))
+        stack.enter_context(patch.object(request_validation, "validate_request", validate))
+        stack.enter_context(patch.object(request_validation, "isolation_status", isolation))
         stack.enter_context(patch.object(module.time, "monotonic", clock))
         stack.enter_context(patch.object(module, "write_response_before", write))
         if "salt-failure" in errors:
@@ -504,3 +519,40 @@ def test_wp5_handle_contract(case):
         actual_error = next(event[1][0] for event in actual["events"] if event[0] == "send_error")
         first_error = next(event[1][0] for event in first["events"] if event[0] == "send_error")
         assert actual_error == first_error
+
+
+@pytest.mark.parametrize("failure", ["priority", "refund", "release"])
+def test_admitted_slot_cleanup_survives_accounting_failure(failure):
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    slots = module.ConcurrencyLimiter(1)
+    slots.waits = True
+    slots.refund = MagicMock()
+    flow = MagicMock()
+    flow._concurrency = slots
+    flow._scheduling_policy_priority.return_value = failure == "priority"
+    flow._prepare_request.return_value = SimpleNamespace(
+        principal=None, stream=True, decision=SimpleNamespace(max_tokens=32),
+    )
+    flow._principal_rates.admit_request.side_effect = lambda *_: SimpleNamespace(admitted=slots.try_acquire())
+    flow._recheck_policy_after_wait.return_value = False
+    if failure == "priority":
+        slots.fair_status = MagicMock(side_effect=RuntimeError(failure))
+    elif failure == "refund":
+        slots.refund.side_effect = RuntimeError(failure)
+    else:
+        release = slots.release
+
+        def release_then_fail():
+            release()
+            raise RuntimeError(failure)
+
+        slots.release = release_then_fail
+    call = SimpleNamespace(response=None, request_id="admitted", route=CHAT_ROUTE)
+    with pytest.raises(RuntimeError, match=failure):
+        module.RequestFlow._handle_call(flow, call)
+    slots.refund.assert_called_once_with(None, 32)
+    flow._principal_rates.release.assert_called_once_with(None)
+    assert slots.status()["in_flight"] == 0
+    assert slots.try_acquire()

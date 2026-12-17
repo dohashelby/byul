@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import fcntl
 from contextlib import ExitStack
 import json
@@ -29,7 +30,13 @@ from tools.k8s_observation_feed import (
     GAP_SCHEMA,
 )
 from tools.tetragon_observation_io import run, atomic_json
-from tools.tetragon_node_scope import node_readiness, engine_nodes
+from tools.tetragon_node_scope import node_readiness, engine_nodes, sensor_container
+from serving_runtime.common.kube_context import add_cli_context
+from serving_runtime.common.observation_cli import (
+    add_reader_group,
+    add_snapshot_output,
+    add_watched_policies,
+)
 from serving_runtime.target.target import parse_label_selector, validate_kubernetes_name
 
 DEFAULT_ENGINE_LABEL = "app=serving-engine"
@@ -37,14 +44,15 @@ DEFAULT_ENGINE_LABEL = "app=serving-engine"
 
 def engine_process_filter(label: str) -> str:
     pairs = parse_label_selector(label)
-    if len(pairs) != 1:
-        raise ValueError("the engine process filter requires one KEY=VALUE label")
-    key, value = pairs[0]
-    return " || ".join(
-        f"(has({kind}.process.pod) && '{key}' in {kind}.process.pod.pod_labels "
-        f"&& {kind}.process.pod.pod_labels['{key}'] == '{value}')"
-        for kind in ("process_exec", "process_exit")
-    )
+    predicates = []
+    for kind in ("process_exec", "process_exit"):
+        labels = f"{kind}.process.pod.pod_labels"
+        conditions = [f"has({kind}.process.pod)"]
+        conditions.extend(
+            f"'{key}' in {labels} && {labels}['{key}'] == '{value}'" for key, value in pairs
+        )
+        predicates.append("(" + " && ".join(conditions) + ")")
+    return " || ".join(predicates)
 
 
 class StreamScopeError(ValueError):
@@ -94,20 +102,23 @@ class AgentEpochGuard:
 
     def agents(self):
         ready_nodes = node_readiness(self.run, self.context)
-        targets = engine_nodes(self.run, self.context, self.namespace)
-        if self.engine_scope and self.engine_scope != (self.namespace, DEFAULT_ENGINE_LABEL):
-            targets |= engine_nodes(self.run, self.context, *self.engine_scope)
+        # A customer selector replaces the example label in the same namespace.
+        # A separate process namespace adds an independent workload to observe.
+        scope = self.engine_scope or (self.namespace, DEFAULT_ENGINE_LABEL)
+        targets = engine_nodes(self.run, self.context, *scope)
+        if scope[0] != self.namespace:
+            targets |= engine_nodes(self.run, self.context, self.namespace)
         result = self.run(
             [
                 "kubectl",
                 "--context",
                 self.context,
                 "-n",
-                "kube-system",
+                os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
                 "get",
                 "pods",
                 "-l",
-                "app.kubernetes.io/name=tetragon",
+                os.environ.get("BYUL_TETRAGON_SELECTOR", "app.kubernetes.io/name=tetragon"),
                 "-o",
                 "json",
             ]
@@ -120,7 +131,7 @@ class AgentEpochGuard:
             if pod["metadata"].get("deletionTimestamp"):
                 continue
             agent = next(
-                (c for c in pod.get("status", {}).get("containerStatuses", []) if c.get("name") == "tetragon"), {}
+                (c for c in pod.get("status", {}).get("containerStatuses", []) if c.get("name") == sensor_container()), {}
             )
             node = pod["spec"]["nodeName"]
             reason = (
@@ -202,11 +213,11 @@ class TetragonStream:
             "--context",
             self.context,
             "-n",
-            "kube-system",
+            os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
             "exec",
             agents[node]["name"],
             "-c",
-            "tetragon",
+            sensor_container(),
             "--",
             "sh",
             "-c",
@@ -307,11 +318,11 @@ class TetragonStream:
                     "--context",
                     self.context,
                     "-n",
-                    "kube-system",
+                    os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
                     "exec",
                     agent["name"],
                     "-c",
-                    "tetragon",
+                    sensor_container(),
                     "--",
                 ]
                 result = self.run([*prefix, "ps", "-o", "pid,ppid,args"])
@@ -335,27 +346,25 @@ class TetragonStream:
 
     def close(self):
         if self.group:
-            _stop_children(self.group)
-            self.supervisor.write(final_state="stopped")
+            self.supervisor.stop()
         self.cleanup_remote(self.tag)
         self.stack.close()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--context", required=True)
-    parser.add_argument("--namespace", required=True)
-    parser.add_argument("--policy", action="append", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    add_cli_context(parser, namespace=True)
+    add_watched_policies(parser)
+    add_snapshot_output(parser)
     parser.add_argument(
         "--heartbeat-feed-path", type=feed._heartbeat_feed_path_argument, metavar="ABSOLUTE_PATH",
         help="Gateway에서 읽는 Tetragon feed 절대 경로 (기본: 물리 출력 파일 경로)",
     )
-    parser.add_argument("--reader-group", type=int)
+    add_reader_group(parser)
     parser.add_argument("--engine-process-events", action="store_true",
                         help="also collect exec and exit from the selected engine Pods")
     parser.add_argument("--engine-process-namespace", help="namespace for engine exec and exit, defaults to --namespace")
-    parser.add_argument("--engine-process-label", default=DEFAULT_ENGINE_LABEL, help="engine KEY=VALUE Pod label")
+    parser.add_argument("--engine-process-label", default=DEFAULT_ENGINE_LABEL, help="engine KEY=VALUE[,KEY=VALUE] labels")
     args = parser.parse_args()
     feed.check_reader_group(args.reader_group)
     feed._reader_gid = args.reader_group

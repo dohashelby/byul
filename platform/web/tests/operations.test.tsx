@@ -26,11 +26,13 @@ it.each([
   await screen.findByText(/현재 역할: 승인자/);
   const label = `LAB 설정: 모니터 기간 ${seconds}초 · 자기 승인 ${selfApproval ? "허용" : "비허용"}`;
   expect(!!screen.queryByText(label)).toBe(visible);
+  if (!visible) expect(screen.getByText(new RegExp("플랫폼 최소 감시 기간 " + seconds + "초"))).toBeTruthy();
   listing.unmount();
   renderAt("/runtime/enforce/tetragon", "/runtime/enforce/tetragon", <ModeRequests />);
   fireEvent.click(screen.getByText("Tetragon 상태 조회"));
   await screen.findByText(/runtime-tg-secret-01 · monitor/);
   expect(!!screen.queryByText(label)).toBe(visible);
+  if (!visible) expect(screen.getByText(new RegExp("플랫폼 최소 감시 기간 " + seconds + "초"))).toBeTruthy();
   fireEvent.click(screen.getByText("토큰 지우기"));
   await waitFor(() => expect(screen.queryByText(label)).toBeNull());
 });
@@ -192,7 +194,7 @@ it("운영 요청 목록·상세와 에이전트 시각을 공용 24시간 형�
 
 it("정책 적용 요청은 토큰과 기대 current를 전송한다", async () => {
   mockApi({ "/api/runtime/operations": { id: "op-01" } });
-  renderAt("/policies/test", "/policies/:id", <BundleApplyRequest policyId="policy-01" revision={2} environmentId="env-01" environmentRevision={1} confirmed />);
+  renderAt("/policies/test", "/policies/:id", <BundleApplyRequest policyId="policy-01" revision={2} environmentId="env-01" environmentRevision={1} confirmed profileKnown requireApprovalId={false} />);
   enterToken();
   fireEvent.change(screen.getByLabelText("서버 ID"), { target: { value: "server-01" } });
   fireEvent.change(screen.getByLabelText("현재 적용 묶음 ID"), { target: { value: "old" } });

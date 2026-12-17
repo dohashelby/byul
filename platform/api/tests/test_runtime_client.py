@@ -548,3 +548,22 @@ def test_malformed_gateway_summary_returns_typed_platform_error(live_client, fak
     overview = live_client.get("/api/overview").json()
     assert overview["requests"] is None
     assert overview["requests_error"]["code"] == "RUNTIME_RESPONSE_INVALID"
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+def test_gateway_feature_status_is_not_inferred_from_profile(live_client, fake, malformed):
+    fake.endpoints = deepcopy(fake.endpoints)
+    status = fake.endpoints["status"]
+    flags = {"tools": True, "structured_output": False, "multimodal": False}
+    status["policy"].update(feature_switches=flags, tested_combination=False)
+    status["policy_bundle"] = {"bundle_id": "tenant-a.27"}
+    if malformed:
+        flags["tools"] = "true"
+        status["policy_bundle"]["bundle_id"] = "/private/policy"
+        status["policy"]["tested_combination"] = True
+    response = live_client.get("/api/runtime/status")
+    assert response.status_code == 200
+    policy = response.json()["item"]["policy"]
+    assert policy["bundle_id"] == (None if malformed else "tenant-a.27")
+    assert policy["feature_switches"] == (None if malformed else flags)
+    assert policy["tested_combination"] is (None if malformed else False)

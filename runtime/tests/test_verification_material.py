@@ -198,8 +198,8 @@ class VerificationMaterialTests(unittest.TestCase):
         self.assertNotIn("private-input", out.getvalue())
 
     def test_gpu_lab_wires_approved_files_and_same_model_snapshot_read_only(self):
-        gateway = (ROOT / "deploy/gpu-lab/gateway.yaml").read_text()
-        engine = (ROOT / "deploy/gpu-lab-sglang/engine.yaml").read_text()
+        gateway = (ROOT / "lab/gpu-lab/gateway.yaml").read_text()
+        engine = (ROOT / "lab/gpu-lab-sglang/engine.yaml").read_text()
         for option, filename in (
             ("asset-manifest", "asset-manifest.json"),
             ("baseline", "baseline.json"),

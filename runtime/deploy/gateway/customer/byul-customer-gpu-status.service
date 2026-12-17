@@ -1,0 +1,20 @@
+[Unit]
+Description=BYUL customer engine GPU status
+After=network-online.target
+
+[Service]
+Type=simple
+User=byul-gpu-status
+Group=byul-observe
+UMask=0027
+ExecStart=/usr/bin/python3 -I -B /opt/byul/runtime/tools/gpu_status.py --output /srv/engine/gpu-status/gpu-state.json --watch --interval 10
+Restart=on-failure
+RestartSec=10
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/srv/engine/gpu-status
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target

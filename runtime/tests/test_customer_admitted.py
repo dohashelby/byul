@@ -20,6 +20,7 @@ def named(inventory, kind, name):
 @pytest.fixture(params=[False, True], ids=["host-journal", "pvc-journal"])
 def admitted(request):
     config = json.loads((DEPLOY / "gateway/customer/customer.example.json").read_text())
+    config["gateway_image"] = "customer/gateway@sha256:" + "a" * 64
     if request.param:
         config["journal"] = {"existing_pvc": "gateway-journal", "pvc_subpath": "gateway-journal"}
     namespace = config["namespace"]

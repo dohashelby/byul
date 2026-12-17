@@ -49,6 +49,7 @@ class UpdateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     mode: Literal["validate", "update"] = "validate"
     policy: DocumentSelection
+    policy_binding: Literal["baseline", "candidate"] | None = None
     environment: DocumentSelection | None = None
     baseline: DocumentSelection | None = None
     candidate: DocumentSelection | None = None
@@ -56,7 +57,7 @@ class UpdateRunRequest(BaseModel):
     @model_validator(mode="after")
     def check_sides(self) -> UpdateRunRequest:
         if self.mode == "validate":
-            if not self.environment or self.baseline or self.candidate:
+            if self.policy_binding is not None or not self.environment or self.baseline or self.candidate:
                 raise ValueError("단일 검증에는 등록한 환경 판본 하나를 선택하세요")
         elif not self.baseline or not self.candidate or self.environment:
             raise ValueError("두 판본 비교에는 기준·후보 환경 판본을 선택하세요")

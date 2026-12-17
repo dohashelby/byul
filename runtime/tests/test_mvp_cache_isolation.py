@@ -11,10 +11,8 @@ import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-import pytest
-
 from serving_runtime.gateway.app import GatewayApp
-from serving_runtime.gateway.auth import token_digest
+from serving_runtime.gateway.auth import DEFAULT_ROUTE_ROLES, READ_API_ROUTE, token_digest
 from serving_runtime.gateway.backend import load_backend_config
 from serving_runtime.gateway.cache_isolation import CACHE_SALT_KEY_ENV, CacheSaltKey
 from serving_runtime.config.config import MVPConfig
@@ -26,6 +24,7 @@ from serving_runtime.observation.store import JsonlStore
 
 KEY = "cache-isolation-key-material-32-bytes-minimum"
 OTHER_KEY = "different-cache-isolation-key-material-32-bytes"
+VIEWER = "cache-test-viewer-token"
 TOKEN_A = "cache-principal-a-token"
 TOKEN_B = "cache-principal-b-token"
 ROOT = Path(__file__).resolve().parents[1]
@@ -167,7 +166,13 @@ class CacheIsolationHttpTests(unittest.TestCase):
             "auth.json",
             {
                 "schema_version": "runtime-auth/1.0",
+                "route_roles": {**{k: list(v) for k, v in DEFAULT_ROUTE_ROLES.items()}, READ_API_ROUTE: ["viewer"]},
                 "principals": [
+                    {
+                        "principal_id": "cache-viewer",
+                        "roles": ["viewer"],
+                        "token_sha256": token_digest(VIEWER),
+                    },
                     {
                         "principal_id": "principal-a",
                         "roles": ["inference"],
@@ -272,7 +277,8 @@ class CacheIsolationHttpTests(unittest.TestCase):
                 return error.code, error.read()
 
     def get_json(self, gateway: GatewayApp, path: str) -> dict[str, object]:
-        with urlopen(self.url(gateway, path), timeout=3) as response:
+        request = Request(self.url(gateway, path), headers={"Authorization": f"Bearer {VIEWER}"})
+        with urlopen(request, timeout=3) as response:
             value = json.loads(response.read())
         self.assertIsInstance(value, dict)
         return value
@@ -324,12 +330,6 @@ class CacheIsolationHttpTests(unittest.TestCase):
                 {"mode": "per_principal", "applied": False},
             )
 
-    @pytest.mark.xfail(
-        "sys.platform == 'linux'",
-        reason='Linux baseline authenticated status lookup returns HTTP 403 for missing, short, and sglang fixtures',
-        raises=pytest.RaisesExc(HTTPError, match='HTTP Error 403'),
-        strict=False,
-    )
     def test_auth_key_and_backend_readiness_fail_closed_before_delivery(self) -> None:
         cases = (
             ("auth", None, KEY, "vllm", "CACHE_ISOLATION_AUTH_NOT_CONFIGURED"),
@@ -384,17 +384,19 @@ class CacheIsolationHttpTests(unittest.TestCase):
         self.assertEqual(json.loads(body)["error"]["code"], "CACHE_ISOLATION_UNAVAILABLE")
         self.assertEqual(engine.receipts, [])
 
-    @pytest.mark.xfail(
-        "sys.platform == 'linux'",
-        reason='Linux baseline authenticated cache status lookup returns HTTP 403',
-        raises=pytest.RaisesExc(HTTPError, match='HTTP Error 403'),
-        strict=False,
-    )
     def test_status_records_and_query_disclose_only_mode_and_applied(self) -> None:
         gateway = self.start_external(auth_path=self.auth_path, suffix="secret")
         response_status, response_body = self.post(gateway, token=TOKEN_A)
         self.assertEqual(response_status, 200)
         salt = self.fake.requests[-1]["extra_values"]["cache_salt"]
+        for token in (None, TOKEN_A):
+            request = Request(self.url(gateway, "/api/status"))
+            if token:
+                request.add_header("Authorization", f"Bearer {token}")
+            with self.assertRaises(HTTPError) as denied:
+                urlopen(request, timeout=3)
+            with closing(denied.exception):
+                self.assertEqual(denied.exception.code, 403 if token else 401)
         status = self.get_json(gateway, "/api/status")
         policy = self.get_json(gateway, "/api/policy")
         requests = self.get_json(gateway, "/api/requests")

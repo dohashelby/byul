@@ -11,6 +11,7 @@ from unittest.mock import Mock
 from serving_runtime.enforcement.attribution import CLOCK_SAMPLE_SCHEMA
 from serving_runtime.enforcement.events import ObservationQuery, parse_tetragon
 from serving_runtime.gateway.http_handler import Handler
+from serving_runtime.observation.incident_summary import request_summary
 from serving_runtime.observation.query import QueryService
 from serving_runtime.observation.store import JsonlStore
 
@@ -120,6 +121,52 @@ class RequestAttributionTests(TestCase):
             ],
         )
         self.assertEqual(self.query.store.read_all()[0], [observed])
+
+    def test_simultaneous_events_on_two_pods_link_only_their_own_authenticated_requests(self):
+        fixtures = []
+        for side in ("a", "b"):
+            request_id = side * 32
+            principal_id = f"principal-{side}"
+            pod = {**_ENDPOINT, "pod_name": f"engine-{side}", "pod_uid": f"uid-{side}", "node": f"node-{side}"}
+            started, final = request(request_id, endpoint=pod)
+            self.gateway.append(started)
+            fixtures.append((side, request_id, principal_id, pod, final))
+        for _, _, principal_id, _, final in fixtures:
+            self.gateway.append({**final, "auth": {
+                "state": "authenticated", "method": "bearer_sha256",
+                "principal_id": principal_id, "roles": ["inference"],
+            }})
+
+        events = []
+        for side, _, _, pod, _ in fixtures:
+            raw, index = sample()
+            raw.update(node_name=pod["node"])
+            index["records"][0].update({key: pod[key] for key in ("pod_name", "pod_uid", "node")})
+            index["clock_samples"] = [{**_MEASUREMENT, "node": pod["node"]}]
+            event = parse_tetragon(raw, data_origin="real", identity_index=index, **_SCOPE)
+            self.assertEqual(event["identity"]["state"], "confirmed")
+            event["event_key"] = side * 64
+            self.query.store.append(event)
+            events.append(event)
+
+        projected = self.requests.attribute_observations(events)
+        for (side, request_id, principal_id, pod, _), event in zip(fixtures, projected):
+            with self.subTest(pod=pod["pod_uid"]):
+                result = event["request_attribution"]["request"]
+                self.assertEqual(result["state"], "candidate")
+                self.assertEqual(result["candidate_count"], 1)
+                self.assertEqual([item["request_id"] for item in result["candidates"]], [request_id])
+                other_principal = next(row[2] for row in fixtures if row[1] != request_id)
+                detail = self.requests.detail(request_id, lambda _: {}, _SESSION)
+                self.assertEqual(detail["final_state"]["delivery"]["backend_pod"], pod)
+                final, = (row for row in detail["gateway_records"] if row["phase"] == "final")
+                self.assertEqual(final["auth"]["principal_id"], principal_id)
+                self.assertNotIn(other_principal, json.dumps(detail))
+                self.assertNotIn(principal_id, json.dumps(request_summary(detail)))
+                self.assertEqual(
+                    [entry["event_id"] for entry in detail["tetragon_attribution"]["entries"]],
+                    ["feed:" + side * 64],
+                )
 
     def test_unqualified_intervals_and_cross_session_records_do_not_become_candidates(self):
         self.append_request("a" * 32, endpoint={**_ENDPOINT, "source": "service"})

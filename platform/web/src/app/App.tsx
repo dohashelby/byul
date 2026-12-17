@@ -15,14 +15,15 @@ const EvidencePage = lazy(() => import("../pages/EvidencePage").then((m) => ({ d
 const RequestsPage = lazy(() => import("../pages/RequestsPage").then((m) => ({ default: m.RequestsPage })));
 const BlockedPage = lazy(() => import("../pages/BlockedPage").then((m) => ({ default: m.BlockedPage })));
 const RevalidationPage = lazy(() => import("../pages/RevalidationPage").then((m) => ({ default: m.RevalidationPage })));
-const RuntimeEnforcePage = lazy(() => import("../pages/runtime/RuntimeEnforcePage").then((m) => ({ default: m.RuntimeEnforcePage })));
-const TetragonPolicyPage = lazy(() => import("../pages/runtime/TetragonPolicyPage").then((m) => ({ default: m.TetragonPolicyPage })));
-const RuntimeObservePage = lazy(() => import("../pages/runtime/RuntimeObservePage").then((m) => ({ default: m.RuntimeObservePage })));
-const AlertsPage = lazy(() => import("../pages/runtime/AlertsPage").then((m) => ({ default: m.AlertsPage })));
-const PhaseTimelinePage = lazy(() => import("../pages/runtime/PhaseTimelinePage").then((m) => ({ default: m.PhaseTimelinePage })));
-const RuntimePolicyPage = lazy(() => import("../pages/runtime/RuntimePolicyPage").then((m) => ({ default: m.RuntimePolicyPage })));
-const RuntimeSettingsPage = lazy(() => import("../pages/runtime/RuntimeSettingsPage").then((m) => ({ default: m.RuntimeSettingsPage })));
-const RuntimeTargetPage = lazy(() => import("../pages/runtime/RuntimeTargetPage").then((m) => ({ default: m.RuntimeTargetPage })));
+const RuntimeEnforcePage = lazy(() => import("../pages/runtime/views").then((m) => ({ default: m.RuntimeEnforcePage })));
+const TetragonPolicyPage = lazy(() => import("../pages/runtime/views").then((m) => ({ default: m.TetragonPolicyPage })));
+const RuntimeObservePage = lazy(() => import("../pages/runtime/views").then((m) => ({ default: m.RuntimeObservePage })));
+const AlertsPage = lazy(() => import("../pages/runtime/views").then((m) => ({ default: m.AlertsPage })));
+const PhaseTimelinePage = lazy(() => import("../pages/runtime/views").then((m) => ({ default: m.PhaseTimelinePage })));
+const RuntimePolicyPage = lazy(() => import("../pages/runtime/views").then((m) => ({ default: m.RuntimePolicyPage })));
+const RuntimeAccessPage = lazy(() => import("../pages/runtime/views").then((m) => ({ default: m.RuntimeAccessPage })));
+const RuntimeSettingsPage = lazy(() => import("../pages/runtime/views").then((m) => ({ default: m.RuntimeSettingsPage })));
+const RuntimeTargetPage = lazy(() => import("../pages/runtime/views").then((m) => ({ default: m.RuntimeTargetPage })));
 const DashboardPage = lazy(() => import("../pages/DashboardPage").then((m) => ({ default: m.DashboardPage })));
 const DocListPage = lazy(() => import("../pages/DocumentsPage").then((m) => ({ default: m.DocListPage })));
 const EnvironmentEditorPage = lazy(() => import("../pages/DocumentsPage").then((m) => ({ default: m.EnvironmentEditorPage })));
@@ -59,6 +60,7 @@ export const routes: RouteObject[] = [
       { path: "runtime/enforce/tetragon", element: <TetragonPolicyPage /> },
       { path: "runtime/enforce/:sub", element: <RuntimeEnforcePage /> },
       { path: "runtime/events", element: <EventsPage /> },
+      { path: "runtime/access", element: <RuntimeAccessPage /> },
       { path: "runtime/settings", element: <RuntimeSettingsPage /> },
       { path: "runtime/revalidation", element: <RevalidationPage /> },
       // 이전 주소 호환

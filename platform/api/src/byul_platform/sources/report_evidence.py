@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
@@ -179,6 +180,69 @@ def _decisions(view, result, evd, traces=None):
     return decisions
 
 
+def matching_review_inputs(entry, policy: dict, environment: dict) -> bool:
+    """Compare archived inputs for inspection only. Never establish approval provenance."""
+    from datetime import datetime
+    from .update import rpt_to_verification_result
+
+    store = entry.object_store
+    result = entry.candidate
+    if not store or not store.is_file() or result.get("byul_policy_ref") is not None:
+        return False
+    try:
+        with closing(sqlite3.connect(store.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
+            report = _object(conn, result["report_ref"], "RPT")
+            if not report or not report["official"] or report["mode"] != "update":
+                return False
+            report["content_sha256"] = result["report_ref"]["sha256"]
+            if canonical_sha256(rpt_to_verification_result(report)) != canonical_sha256(result):
+                return False
+            plan = _object(conn, result["plan_ref"], "PLAN")
+            inputs = plan["inputs"]
+            refs = inputs["environments"]
+            if (plan["mode"] != "update" or len(refs) != 2 or result["environment_refs"] != refs
+                    or inputs["policy"] != result["policy_ref"]
+                    or any(ref not in report["inputs_manifest"] for ref in [*refs, inputs["policy"], inputs["pack"]])):
+                return False
+            if not _object(conn, refs[0], "ENV"):
+                return False
+            candidate = _object(conn, refs[1], "ENV")
+            pol = _object(conn, inputs["policy"], "POL")
+        pack = inputs["pack"]
+        verification = policy["verification"]
+        if (pol["status"] != "CONFIRMED" or result["policy_status"] != "CONFIRMED"
+                or result["pack"]["review_status"] != "REVIEWED" or pol["pack"] != pack
+                or not archived_manifest(store.parent / "artifacts", pack)
+                or not re.fullmatch(r"[0-9a-f]{64}", pol["source_document_sha256"])):
+            return False
+        expected = {key: pol[key] for key in ("values", "scope", "exceptions")}
+        expected["pack"] = {key: pack[key] for key in ("id", "revision")}
+        if canonical_sha256(verification) != canonical_sha256(expected):
+            return False
+        measured = datetime.fromisoformat(report["as_of"])
+        for validity in (pol, policy["validity"]):
+            if not datetime.fromisoformat(validity["valid_from"]) <= measured < datetime.fromisoformat(validity["valid_until"]):
+                return False
+        if any(datetime.fromisoformat(doc["created_at"]) > measured for doc in (policy, environment)):
+            return False
+        target = environment["target"]
+        engine = target["engine"]
+        archived = candidate["engine"]
+        digest = engine["image_digest"].split("@")[-1]
+        if (not re.fullmatch(r"sha256:[0-9a-f]{64}", digest)
+                or digest != archived["image_digest"].split("@")[-1]
+                or engine["name"] != archived["name"] or engine["version"] != archived["version"]
+                or engine.get("source_commit") != archived.get("source_commit")):
+            return False
+        model = target["model"]
+        runtime = target["runtime"]
+        return bool(model["id"] and model["revision"] and model["inventory_sha256"]
+                    and model == candidate["model"] and runtime
+                    and canonical_sha256(runtime) == canonical_sha256({k: candidate["runtime"][k] for k in runtime}))
+    except (sqlite3.Error, OSError, KeyError, IndexError, TypeError, AttributeError, ValueError, RecursionError):
+        return False
+
+
 def report_engine(entry) -> dict | None:
     """Resolve only the candidate (or single) ENV from the sealed PLAN."""
     store = entry.object_store
@@ -198,18 +262,36 @@ def report_engine(entry) -> dict | None:
     return engine if isinstance(engine, dict) else None
 
 
-def enrich_report(report, vr, store: Path | None):
+def enrich_report(report, vr, store: Path | None, *, review_only=False):
     if store is None or not store.is_file():
         return
     try:
         with closing(sqlite3.connect(store.resolve().as_uri() + "?mode=ro", uri=True)) as conn:
-            _enrich(conn, report, vr, store.parent / "artifacts")
+            _enrich(conn, report, vr, store.parent / "artifacts", review_only=review_only)
     except sqlite3.Error:
         # Old reports remain readable when the optional object store is unavailable.
         return
 
 
-def _enrich(conn, report, vr, artifacts):
+def _review_observations(check_id, view, result, evd):
+    """Short, allowlisted descriptions only for failures backed by the original RES and EVD."""
+    if (view["security"] != "FAIL" or result.get("verdicts", {}).get("security") != "FAIL"
+            or evd.get("execution", {}).get("status") != "COMPLETED"
+            or evd.get("data_origin") != view.get("verification_level")
+            or evd.get("data_origin") not in ("MEASURED", "DECLARED")):
+        return []
+    if (view.get("finding") or {}).get("code") == "forbidden_plaintext_succeeded":
+        return ["forbidden_plaintext_succeeded"]
+    if check_id not in ("SUP-07", "SUP-12"):
+        return []
+    rows = _observed(evd, "supply_boot_violations")
+    if not isinstance(rows, list):
+        return []
+    return sorted({row["reason"] for row in rows if isinstance(row, dict)
+                   and row.get("reason") in ("tampered_cache_consumed", "unapproved_reader_used")})
+
+
+def _enrich(conn, report, vr, artifacts, *, review_only=False):
     from functools import lru_cache
 
     @lru_cache(maxsize=16)
@@ -233,6 +315,8 @@ def _enrich(conn, report, vr, artifacts):
         for side in sides:
             view = check[side]
             if view is None or side not in side_environments:
+                continue
+            if review_only and (side != "candidate" or view["security"] != "FAIL"):
                 continue
             ref = source["sides"][side].get("result_ref")
             if ref not in report_inputs:
@@ -259,6 +343,9 @@ def _enrich(conn, report, vr, artifacts):
                 if _observed(evd, key) is False
             ]
             view["finding"] = _finding(check["check_id"], view, result, evd)
+            if review_only:
+                view["review_observations"] = _review_observations(check["check_id"], view, result, evd)
+                continue
             inputs = plan.get("inputs", {})
             ref = inputs.get("pack") or {}
             policy_ref = inputs.get("policy")

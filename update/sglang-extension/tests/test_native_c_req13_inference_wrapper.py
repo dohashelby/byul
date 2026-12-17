@@ -95,8 +95,13 @@ def normal_loopback(tmp_path,version):
     monitor=cls(prepared['scope'],context_provider=lambda:prepared['scope']['context'],
         emit=witness.emitter(native.append),code_digest=neutral.code_digest)
     witness.monitor=monitor
-    flow=RequestFlow.__new__(RequestFlow);flow._auth_state=lambda:state
-    flow._records=SimpleNamespace(set_auth=lambda value:None)
+    # Initialize the production request path, including its timing state. Only
+    # dependencies beyond the authentication gate are unused by this fixture.
+    flow = RequestFlow(
+        backend=None, policy_state=None, revocation_state=None,
+        records=SimpleNamespace(set_auth=lambda value: None), auth_state=lambda: state,
+        engine_client=None, relay=None, concurrency=None,
+    )
     def prepare(call):
         # Fixture stops after the genuine gate; never calls an engine.
         assert flow._authenticate_request(call.response,call.request_id,call.route) is not None

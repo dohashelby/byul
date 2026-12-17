@@ -13,8 +13,15 @@ import time
 from tools.tetragon_capability import classify_capabilities
 from tools.tetragon_observation_io import atomic_json, run
 from tools.tetragon_public import public_snapshot
-from tools.tetragon_node_scope import node_readiness, engine_nodes
+from tools.tetragon_node_scope import node_readiness, engine_nodes, sensor_container
 from tools.k8s_observation_feed import check_reader_group
+from serving_runtime.common.kube_context import add_cli_context
+from serving_runtime.common.observation_cli import (
+    add_poll_interval,
+    add_reader_group,
+    add_snapshot_output,
+    add_watch_mode,
+)
 from serving_runtime.enforcement.tetragon import comparable_spec
 from serving_runtime.enforcement.recovery import RecoveryTracker
 
@@ -73,10 +80,10 @@ class StatusCollector:
         self.spec_changed_at = 0.0
 
     def kube(self, *args):
-        return self.run(["kubectl", "--context", self.context, "-n", "kube-system", *args])
+        return self.run(["kubectl", "--context", self.context, "-n", os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"), *args])
 
     def node_read(self, pod, *args):
-        result = self.kube("exec", pod, "-c", "tetragon", "--", *args)
+        result = self.kube("exec", pod, "-c", sensor_container(), "--", *args)
         return result.stdout if result.returncode == 0 else None
 
     def collect(self):
@@ -100,7 +107,7 @@ class StatusCollector:
             targets = engine_nodes(self.run, self.context, self.engine_namespace, self.engine_selector)
             if self.required_policies and not targets:
                 raise ValueError("engine nodes are missing")
-            pods = self.kube("get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json")
+            pods = self.kube("get", "pods", "-l", os.environ.get("BYUL_TETRAGON_SELECTOR", "app.kubernetes.io/name=tetragon"), "-o", "json")
             if pods.returncode:
                 raise ValueError("Tetragon pods could not be queried")
             pod_docs = json.loads(pods.stdout).get("items", [])
@@ -127,7 +134,7 @@ class StatusCollector:
                             (
                                 s.get("restartCount")
                                 for s in p.get("status", {}).get("containerStatuses", [])
-                                if s.get("name") == "tetragon"
+                                if s.get("name") == sensor_container()
                             ),
                             None,
                         )
@@ -168,7 +175,7 @@ class StatusCollector:
                 name = pod["metadata"]["name"]
                 node = pod.get("spec", {}).get("nodeName")
                 agent = next(
-                    (c for c in pod.get("status", {}).get("containerStatuses", []) if c.get("name") == "tetragon"), {}
+                    (c for c in pod.get("status", {}).get("containerStatuses", []) if c.get("name") == sensor_container()), {}
                 )
                 reason = (
                     "node_not_ready" if not ready_nodes.get(node, False)
@@ -304,16 +311,16 @@ class StatusCollector:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--context", required=True)
-    parser.add_argument("--output", type=Path, required=True)
+    add_cli_context(parser)
+    add_snapshot_output(parser)
     parser.add_argument("--public-output", type=Path, help="읽기 전용 대시보드용 최소 상태 사본(0640); 원본 유지")
     parser.add_argument("--evidence-dir", type=Path, required=True)
-    parser.add_argument("--watch", action="store_true")
-    parser.add_argument("--reader-group", type=int)
+    add_watch_mode(parser)
+    add_reader_group(parser)
     parser.add_argument("--engine-namespace")
     parser.add_argument("--engine-selector", default="app=serving-engine")
     parser.add_argument("--require-policy", action="append", default=[])
-    parser.add_argument("--interval", type=float, default=5)
+    add_poll_interval(parser)
     parser.add_argument(
         "--capture-baseline", type=Path, help="현재 정책 spec·모드를 기대값 파일로 저장; 원격 변경 없음"
     )

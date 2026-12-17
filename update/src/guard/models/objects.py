@@ -178,6 +178,13 @@ class Environment(GuardObject):
     model: ModelInfo = Field(default_factory=ModelInfo)
     facts: dict[str, FactValue] = Field(default_factory=dict)
 
+    # Platform comparison inputs bind the full revision, including deployment-only fields.
+    source_document_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+    @model_serializer(mode="wrap")
+    def _ser(self, handler):
+        return _drop_none(handler(self), ("source_document_sha256",))
+
     @model_validator(mode="after")
     def _registered_facts_only(self) -> "Environment":
         unknown = set(self.facts) - REGISTERED_FACTS

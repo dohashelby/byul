@@ -15,7 +15,7 @@ import unittest
 from unittest.mock import patch
 
 
-SCRIPT = Path(__file__).resolve().parents[1] / "deploy/gpu-lab-split-full/host/collector_install.py"
+SCRIPT = Path(__file__).resolve().parents[1] / "lab/gpu-lab-split-full/host/collector_install.py"
 spec = importlib.util.spec_from_file_location("collector_install", SCRIPT)
 assert spec and spec.loader
 collector = importlib.util.module_from_spec(spec)

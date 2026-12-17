@@ -128,7 +128,11 @@ def rollout(kube, release, gateway_manifest, *, apply):
     patch = ("patch", engine, "--type=strategic", "--patch", json.dumps(refresh_patch(observed, release)))
     gateway = ("apply", "-f", str(gateway_manifest))
     kube(*patch, "--dry-run=server")
-    kube(*gateway, "--dry-run=server")
+    # Resolve the actual Deployment from the server-normalized manifest before mutation.
+    resources = kube(*gateway, "--dry-run=server", "-o", "name").splitlines()
+    deployments = [r for r in resources if re.fullmatch(r"deployment(?:[.]apps)?/[a-z0-9][-a-z0-9.]*", r)]
+    if len(deployments) != 1 or deployments[0].split("/")[1] == release.deployment:
+        raise ValueError("AMBIGUOUS_GATEWAY_DEPLOYMENT")
     if not apply:
         return {"state": "dry_run"}
     kube(*patch)
@@ -146,7 +150,7 @@ def rollout(kube, release, gateway_manifest, *, apply):
         inventory = json.loads(kube("get", "replicasets,pods", "-o", "json"))
     count = verify(updated, inventory["items"], release)
     kube(*gateway)
-    kube("rollout", "status", "deployment/serving-gateway", "--timeout=600s")
+    kube("rollout", "status", deployments[0], "--timeout=600s")
     return {"state": "verified", "engine_pods": count}
 
 

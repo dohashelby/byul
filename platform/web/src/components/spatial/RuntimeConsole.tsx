@@ -34,6 +34,7 @@ type Runtime = {
   requests?: RequestRow[];
   stats?: ReturnType<typeof requestBreakdown>;
   events?: RuntimeEvent[];
+  evidenceRestricted?: boolean;
   gpu?: GpuSnapshot;
   samples?: number[];
   limited?: boolean;
@@ -78,7 +79,7 @@ export function runtimeScene(data: Runtime, href: (path: string, extra?: Record<
   const delivered = requests?.filter((r) => r.delivery_attempted);
   const ok = s?.collectors.filter((c) => c.state === "ok").length;
   const models = [...new Set(requests?.flatMap((r) => (r.model ? [r.model] : [])))];
-  const evidence = events?.filter((e) => e.evidence_refs?.length);
+  const evidence = data.evidenceRestricted ? undefined : events?.filter((e) => e.evidence_refs?.length);
   const lastEvidence = latest(evidence?.map((e) => e.recorded_at) ?? []);
   const collector = (source: string) => s?.collectors.find((c) => c.source === "observation_feed_" + source);
   const observation = (id: string, title: string, icon: typeof Cpu, value?: number, extra?: string): Module => {
@@ -293,12 +294,12 @@ export function runtimeScene(data: Runtime, href: (path: string, extra?: Record<
       event: evidence?.find((e) => e.recorded_at === lastEvidence)?.event_id,
       title: "증거 연결 이벤트",
       icon: FileText,
-      value: count(evidence?.length),
+      value: data.evidenceRestricted ? "열람 제한" : count(evidence?.length),
       tone: evidence?.length ? "blue" : "off",
-      note: "최근 기록 · " + stamp(latest(evidence?.map((e) => e.recorded_at) ?? [])),
+      note: data.evidenceRestricted ? "증거 내보내기 권한 필요" : "최근 기록 · " + stamp(lastEvidence),
       url: href("/evidence"),
       rows: [
-        ["고유 증거", events ? (records.size ? count(records.size) : "연결 기록 없음") : "미확인"],
+        ["고유 증거", data.evidenceRestricted ? "열람 제한" : events ? (records.size ? count(records.size) : "연결 기록 없음") : "미확인"],
         ["조회 범위", "증거 참조가 있는 이벤트"],
         ["최근 기록", stamp(latest(evidence?.map((e) => e.recorded_at) ?? []))],
         ["저장소", s?.store?.state ?? "미확인"],
@@ -403,7 +404,9 @@ export function RuntimeConsole(
   const { href } = props;
   const auth = useAuth();
   const exporter = auth.status === "signed_in" && auth.user.role === "evidence_exporter";
-  const { modules, layout, n, binding, version, model } = runtimeScene(props, href);
+  const { modules, layout, n, binding, version, model } = runtimeScene(
+    { ...props, evidenceRestricted: auth.status === "signed_in" && !exporter }, href,
+  );
   layout.pulse = useActivity(props.scope ?? "", props);
   const [network, process, file, collector, proof, recheck, memory, serving] = modules.slice(5);
   const { requests, select, active } = props;

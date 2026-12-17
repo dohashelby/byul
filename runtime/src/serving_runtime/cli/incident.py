@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+from pathlib import Path
 import sys
 from typing import Any
 
@@ -25,7 +26,7 @@ _COMMON_ARGS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("--observation-records", {"default": DEFAULT_OBSERVATION_RECORDS, "help": "관측(Tetragon/clock_sample) JSONL 경로"}),
     ("--clock-snapshot", {"default": None, "help": "시계 표본을 포함한 Tetragon 신원 스냅숏"}),
     ("--clock-context", {"default": None, "help": "신원 스냅숏의 Kubernetes context"}),
-    ("--gateway-config", {"default": None, "help": "Gateway 설정 JSON 경로(request_deadline_s로 읽기 여유 계산, 없으면 300초)"}),
+    ("--gateway-config", {"default": None, "help": "Gateway 노드 .toml 또는 JSON 경로(backend 요청 기한 우선, 기본 300초)"}),
     ("--max-read-mb", {"type": float, "default": DEFAULT_MAX_READ_MB, "help": "조회당 최대 읽기 상한(MiB)"}),
 )
 
@@ -44,14 +45,14 @@ def add_parser(subparsers: argparse._SubParsersAction) -> argparse.ArgumentParse
 
     stage_latency = actions.add_parser(
         "stage-latency",
-        help="지연 급증 구간과 겹치는 긴 전처리 단계를 조회해 요청·주체로 귀속.",
+        help="지연 급증 구간과 겹치는 긴 전처리 단계를 조회해 근거 수준별 연관 요청·주체 후보와 확인 범위를 출력.",
     )
     _add_common_args(stage_latency)
     stage_latency.add_argument("--min-ms", type=float, default=100.0, help="최소 단계 지속 시간(ms)")
 
     attribute = actions.add_parser(
         "attribute",
-        help="구간 내 Tetragon 사건을 회전된 감사 기록·동기 슬롯으로 귀속.",
+        help="구간 내 Tetragon 사건을 회전된 감사 기록·동기 슬롯과 대조해 근거 수준별 귀속 결과와 확인 범위를 출력.",
     )
     _add_common_args(attribute)
     return parser
@@ -63,10 +64,21 @@ def _max_read_bytes(max_read_mb: float) -> int:
     return int(max_read_mb * 1024 * 1024)
 
 
+def _gateway_margin(path: str | Path | None) -> float:
+    if path is None or Path(path).suffix.lower() != ".toml":
+        return resolve_gateway_margin_s(path)
+    from serving_runtime.gateway.node_settings import saved_settings
+
+    try:
+        return saved_settings(path, check_timing=False)["request_deadline_s"]
+    except (OSError, ValueError, OverflowError, RuntimeError) as error:
+        raise ValueError("--gateway-config TOML 또는 backend 요청 기한을 확인하세요") from error
+
+
 def _read_options(args: argparse.Namespace) -> WindowReadOptions:
     return WindowReadOptions(
         max_read_bytes=_max_read_bytes(args.max_read_mb),
-        gateway_margin_s=resolve_gateway_margin_s(getattr(args, "gateway_config", None)),
+        gateway_margin_s=_gateway_margin(getattr(args, "gateway_config", None)),
     )
 
 

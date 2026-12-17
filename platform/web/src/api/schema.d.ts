@@ -245,6 +245,215 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime/checks/{framework_id}/update-evidence": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Check Update Evidence */
+        get: operations["check_update_evidence_api_runtime_checks__framework_id__update_evidence_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/access": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Access */
+        get: operations["read_access_api_runtime_access_get"];
+        /** Update Access */
+        put: operations["update_access_api_runtime_access_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/access/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview Access */
+        post: operations["preview_access_api_runtime_access_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/account-activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Activity */
+        get: operations["activity_api_runtime_account_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/maintenance": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Maintenance */
+        get: operations["read_maintenance_api_runtime_maintenance_get"];
+        put?: never;
+        /** Change Maintenance */
+        post: operations["change_maintenance_api_runtime_maintenance_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/asset-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Asset History */
+        get: operations["asset_history_api_runtime_asset_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/node": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Node */
+        get: operations["read_node_api_runtime_node_get"];
+        /** Update Node */
+        put: operations["update_node_api_runtime_node_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/node/backup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Backup Node */
+        post: operations["backup_node_api_runtime_node_backup_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/node/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Node */
+        post: operations["restore_node_api_runtime_node_restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/node/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restart Node */
+        post: operations["restart_node_api_runtime_node_restart_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/notifications": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Notifications */
+        get: operations["read_notifications_api_runtime_notifications_get"];
+        /** Save Notifications */
+        put: operations["save_notifications_api_runtime_notifications_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/runtime/retention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Retention */
+        get: operations["read_retention_api_runtime_retention_get"];
+        /** Save Retention */
+        put: operations["save_retention_api_runtime_retention_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/update/results": {
         parameters: {
             query?: never;
@@ -591,6 +800,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/policies/{doc_id}/revisions/{revision}/risk-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Review */
+        get: operations["read_review_api_policies__doc_id__revisions__revision__risk_review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/policies/{doc_id}/revisions/{revision}/bundle": {
         parameters: {
             query?: never;
@@ -728,6 +954,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/evidence/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verify Evidence */
+        post: operations["verify_evidence_api_evidence_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/me": {
         parameters: {
             query?: never;
@@ -800,6 +1043,225 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AccessChange */
+        AccessChange: {
+            /** Roles */
+            roles?: string[] | null;
+            /** Allowed Models */
+            allowed_models?: string[] | null;
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Service Class */
+            service_class?: ("interactive" | "standard" | "batch") | null;
+            rate_limit?: components["schemas"]["RateLimit"] | null;
+            /** Principal Id */
+            principal_id: string;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Disabled
+             * @default false
+             */
+            disabled: boolean;
+            /** Token */
+            token?: string | null;
+            /**
+             * Revoke
+             * @default false
+             */
+            revoke: boolean;
+        };
+        /** AccessGroup */
+        AccessGroup: {
+            /**
+             * Roles
+             * @description 기존 파일에 그룹 기본 역할이 없으면 빈 목록을 유지할 수 있습니다.
+             */
+            roles: string[];
+            /** Allowed Models */
+            allowed_models?: string[] | null;
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Service Class */
+            service_class?: ("interactive" | "standard" | "batch") | null;
+            rate_limit?: components["schemas"]["RateLimit"] | null;
+            /** Group Id */
+            group_id: string;
+            shared_rate_limit?: components["schemas"]["RateLimit"] | null;
+        };
+        /** AccessMember */
+        AccessMember: {
+            /** Roles */
+            roles?: string[] | null;
+            /** Allowed Models */
+            allowed_models?: string[] | null;
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Service Class */
+            service_class?: ("interactive" | "standard" | "batch") | null;
+            rate_limit?: components["schemas"]["RateLimit"] | null;
+            /** Principal Id */
+            principal_id: string;
+            /** Group Id */
+            group_id?: string | null;
+            /**
+             * Disabled
+             * @default false
+             */
+            disabled: boolean;
+            effective: components["schemas"]["AccessValues"];
+            /** Revoked */
+            revoked: boolean;
+        };
+        /** AccessPreview */
+        AccessPreview: {
+            /** Revision */
+            revision: string;
+            /** Added */
+            added: string[];
+            /** Removed */
+            removed: string[];
+            /** Changed */
+            changed: string[];
+            /** Unchanged */
+            unchanged: number;
+        };
+        /** AccessSnapshot */
+        AccessSnapshot: {
+            /** Revision */
+            revision: string;
+            /** Groups */
+            groups: components["schemas"]["AccessGroup"][];
+            /** Users */
+            users: components["schemas"]["AccessMember"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "pending" | "applied" | "failed";
+            /** Checked At */
+            checked_at: string | null;
+        };
+        /** AccessUpdate */
+        AccessUpdate: {
+            /** Revision */
+            revision: string;
+            /** Groups */
+            groups: components["schemas"]["AccessGroup"][];
+            /** Users */
+            users: components["schemas"]["AccessChange"][];
+        };
+        /** AccessValues */
+        AccessValues: {
+            /** Roles */
+            roles?: string[] | null;
+            /** Allowed Models */
+            allowed_models?: string[] | null;
+            /** Allowed Tools */
+            allowed_tools?: string[] | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
+            /** Service Class */
+            service_class?: ("interactive" | "standard" | "batch") | null;
+            rate_limit?: components["schemas"]["RateLimit"] | null;
+        };
+        /** AccountActivity */
+        AccountActivity: {
+            /**
+             * Start At
+             * Format: date-time
+             */
+            start_at: string;
+            /**
+             * End At
+             * Format: date-time
+             */
+            end_at: string;
+            /** Truncated */
+            truncated: boolean;
+            /** Buckets */
+            buckets: components["schemas"]["ActivityBucket"][];
+        };
+        /** ActivityBucket */
+        ActivityBucket: {
+            /**
+             * Minute
+             * Format: date-time
+             */
+            minute: string;
+            /** Principal Id */
+            principal_id: string | null;
+            /** Group Id */
+            group_id?: string | null;
+            /** Requests */
+            requests: number;
+            /** Allowed */
+            allowed: number;
+            /** Denied */
+            denied: number;
+            /** Token Samples */
+            token_samples: number;
+            /** Prompt Tokens */
+            prompt_tokens: number;
+            /** Completion Tokens */
+            completion_tokens: number;
+        };
+        /** ApprovedUpdateReport */
+        ApprovedUpdateReport: {
+            /**
+             * Kind
+             * @constant
+             */
+            kind: "RPT";
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /** Sha256 */
+            sha256: string;
+        };
+        /** AssetHash */
+        AssetHash: {
+            /** Name */
+            name: string;
+            /** Approved */
+            approved: string;
+            /** Observed */
+            observed: string | null;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "match" | "changed" | "missing" | "unreadable" | "symlink";
+        };
+        /** AssetHistory */
+        AssetHistory: {
+            /** State */
+            state: string;
+            /** Entries */
+            entries: components["schemas"]["AssetRevision"][] | null;
+        };
+        /** AssetRevision */
+        AssetRevision: {
+            /** At */
+            at: string;
+            /** Manifest */
+            manifest: string;
+            /** Fingerprint */
+            fingerprint: string;
+            /** Intact */
+            intact: boolean;
+            /** Total */
+            total: number;
+            /** Files */
+            files: components["schemas"]["AssetHash"][];
+        };
         /** AuthMe */
         AuthMe: {
             /** Login Enabled */
@@ -837,8 +1299,23 @@ export interface components {
             /** Inventory Complete */
             inventory_complete: boolean | null;
         };
+        /** BackupSchedule */
+        BackupSchedule: {
+            /** Minutes */
+            minutes: number;
+            /** Due */
+            due: number | null;
+            /** Last Success */
+            last_success: number | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "disabled" | "waiting" | "running" | "failed" | "full" | "verified";
+        };
         /** BundleExportRequest */
         BundleExportRequest: {
+            approved_update_report?: components["schemas"]["ApprovedUpdateReport"] | null;
             /** Environment Id */
             environment_id: string;
             /** Environment Revision */
@@ -872,6 +1349,28 @@ export interface components {
         };
         /** Claim */
         Claim: Record<string, never>;
+        /** CurrentRetention */
+        CurrentRetention: {
+            /** Max Age Days */
+            max_age_days: number | null;
+            /** Max Bytes */
+            max_bytes: number | null;
+            /** Enforce */
+            enforce: boolean;
+            /** Managed */
+            managed: boolean;
+            /** Error */
+            error: boolean;
+        };
+        /** DeploymentCandidate */
+        DeploymentCandidate: {
+            /** Id */
+            id: string;
+            /** Revision */
+            revision: number;
+            /** Sha256 */
+            sha256: string;
+        };
         /** DiffEntry */
         DiffEntry: {
             /** Path */
@@ -945,6 +1444,8 @@ export interface components {
         };
         /** EvidenceEntry */
         EvidenceEntry: {
+            /** Verification Ref */
+            verification_ref?: string | null;
             /** Producer */
             producer: string;
             /** Index Created At */
@@ -960,6 +1461,21 @@ export interface components {
             /** Invalid */
             invalid: components["schemas"]["InvalidItem"][];
             source: components["schemas"]["SourceInfo"];
+        };
+        /** EvidenceVerification */
+        EvidenceVerification: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "match" | "mismatch" | "unavailable" | "too_large";
+            /** Checked At */
+            checked_at: string;
+        };
+        /** EvidenceVerificationRequest */
+        EvidenceVerificationRequest: {
+            /** Verification Ref */
+            verification_ref: string;
         };
         /** Expected */
         Expected: {
@@ -1026,6 +1542,8 @@ export interface components {
             reason?: string | null;
             /** Gpus */
             gpus?: components["schemas"]["GpuRow"][];
+            /** Scope Started At */
+            scope_started_at?: string | null;
         };
         /** GpuStatusResponse */
         GpuStatusResponse: {
@@ -1170,6 +1688,42 @@ export interface components {
             /** Password */
             password: string;
         };
+        /** MaintenanceRequest */
+        MaintenanceRequest: {
+            /** Revision */
+            revision: string;
+            /**
+             * Action
+             * @enum {string}
+             */
+            action: "upgrade" | "rollback" | "backup" | "restore" | "renew" | "schedule";
+            /** Minutes */
+            minutes?: number | null;
+            /** Target */
+            target?: string | null;
+        };
+        /** MaintenanceState */
+        MaintenanceState: {
+            schedule?: components["schemas"]["BackupSchedule"] | null;
+            /** Revision */
+            revision: string;
+            /** Configured */
+            configured: boolean;
+            /** Current */
+            current: string | null;
+            /** Previous */
+            previous: string | null;
+            /** Releases */
+            releases: string[];
+            /** Backups */
+            backups: string[];
+            /** Restores */
+            restores: string[];
+            /** Credential Ready */
+            credential_ready: boolean;
+            /** Credential Expires At */
+            credential_expires_at: string | null;
+        };
         /** ManifestRef */
         ManifestRef: {
             /** Kind */
@@ -1259,12 +1813,137 @@ export interface components {
             /** False Positive Count */
             false_positive_count: number;
         };
+        /** NodeRestart */
+        NodeRestart: {
+            /** Revision */
+            revision: string;
+            /**
+             * Confirmation
+             * @constant
+             */
+            confirmation: "GATEWAY_RESTART";
+        };
+        /** NodeRestore */
+        NodeRestore: {
+            /** Revision */
+            revision: string;
+            /** Backup */
+            backup: string;
+        };
+        /** NodeRevision */
+        NodeRevision: {
+            /** Revision */
+            revision: string;
+        };
+        /** NodeSettings */
+        NodeSettings: {
+            /**
+             * Backend
+             * @enum {string}
+             */
+            backend: "mock" | "vllm" | "sglang";
+            /** Gateway Port */
+            gateway_port: number;
+            /** Engine Port */
+            engine_port: number;
+            /** Max Concurrent Requests */
+            max_concurrent_requests: number;
+            /** Max Connections */
+            max_connections: number;
+            /** Backend Overrides */
+            backend_overrides: ("relay_timeout_s" | "stream_idle_timeout_s" | "request_deadline_s")[];
+            /** Relay Timeout S */
+            relay_timeout_s: number;
+            /** Stream Idle Timeout S */
+            stream_idle_timeout_s: number;
+            /** Request Header Timeout S */
+            request_header_timeout_s: number;
+            /** Request Body Timeout S */
+            request_body_timeout_s: number;
+            /** Fair Queue Wait S */
+            fair_queue_wait_s: number;
+            /** Fair Queue Max Waiting */
+            fair_queue_max_waiting: number;
+            /** Retention Interval S */
+            retention_interval_s: number;
+            /** Request Deadline S */
+            request_deadline_s: number;
+            /** Collector Interval S */
+            collector_interval_s: number;
+            /** Collector Stale After S */
+            collector_stale_after_s: number;
+            /** Asset Interval S */
+            asset_interval_s: number;
+        };
+        /** NodeSnapshot */
+        NodeSnapshot: {
+            /** Revision */
+            revision: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "pending" | "failed" | "applied";
+            settings: components["schemas"]["NodeSettings"] | null;
+            current: components["schemas"]["NodeSettings"] | null;
+            /** Backups */
+            backups: string[];
+            /** Checked At */
+            checked_at: string | null;
+            /** Restart Available */
+            restart_available: boolean;
+        };
+        /** NodeUpdate */
+        NodeUpdate: {
+            /** Revision */
+            revision: string;
+            settings: components["schemas"]["NodeSettings"];
+        };
         /** NotSelectedRow */
         NotSelectedRow: {
             /** Check Id */
             check_id: string | null;
             /** Reason */
             reason: string | null;
+        };
+        /** NotificationSelection */
+        NotificationSelection: {
+            /** Channel */
+            channel: string;
+            /** Revision */
+            revision?: string | null;
+            /** Failure Threshold */
+            failure_threshold?: number | null;
+        };
+        /** NotificationSnapshot */
+        NotificationSnapshot: {
+            /** Channels */
+            channels: string[];
+            /**
+             * Failure Threshold
+             * @default 2
+             */
+            failure_threshold: number;
+            /** Current Threshold */
+            current_threshold?: number | null;
+            /**
+             * Revision
+             * @default
+             */
+            revision: string;
+            /** Channel */
+            channel?: string | null;
+            /** Current */
+            current?: string | null;
+            /** Mode */
+            mode?: ("preview" | "send") | null;
+            /** Checked At */
+            checked_at?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "pending" | "applied" | "failed";
         };
         /** OperationRequest */
         OperationRequest: {
@@ -1295,6 +1974,7 @@ export interface components {
              * @default false
              */
             cilium_apply: boolean;
+            approved_update_report?: components["schemas"]["ApprovedUpdateReport"] | null;
             /** Server Values Override */
             server_values_override?: {
                 [key: string]: unknown;
@@ -1310,7 +1990,7 @@ export interface components {
         };
         /** Overview */
         Overview: {
-            requests: components["schemas"]["RequestSummary"] | null;
+            requests: components["schemas"]["RequestTotals"] | null;
             requests_error?: components["schemas"]["ErrorBody"] | null;
             status: components["schemas"]["RuntimeStatusResponse"] | null;
             status_error?: components["schemas"]["ErrorBody"] | null;
@@ -1489,6 +2169,19 @@ export interface components {
             blocking: boolean;
         } & {
             [key: string]: unknown;
+        };
+        /** RateLimit */
+        RateLimit: {
+            /** Requests Per Minute */
+            requests_per_minute: number;
+            /** Burst */
+            burst: number;
+            /** Max Concurrent */
+            max_concurrent?: number | null;
+            /** Tokens Per Minute */
+            tokens_per_minute?: number | null;
+            /** Token Burst */
+            token_burst?: number | null;
         };
         /** ReportCheck */
         ReportCheck: {
@@ -1881,6 +2574,41 @@ export interface components {
              * @default false
              */
             history_truncated: boolean;
+            /** Trend */
+            trend?: components["schemas"]["RequestTrendPoint"][] | null;
+        };
+        /** RequestTotals */
+        RequestTotals: {
+            counts: components["schemas"]["RequestCounts"];
+            /** Total */
+            total: number;
+            /** Corrupt Lines */
+            corrupt_lines: number | null;
+            /** Generated At */
+            generated_at: string | null;
+            source: components["schemas"]["SourceInfo"];
+            /**
+             * Counts Lower Bound
+             * @default false
+             */
+            counts_lower_bound: boolean;
+            /**
+             * History Truncated
+             * @default false
+             */
+            history_truncated: boolean;
+        };
+        /** RequestTrendPoint */
+        RequestTrendPoint: {
+            /** Recorded At */
+            recorded_at: string;
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "allowed" | "denied" | "invalid" | "engine_rejected" | "error" | "unknown";
+            /** Reason Code */
+            reason_code: string | null;
         };
         /** Result */
         Result: {
@@ -1920,6 +2648,32 @@ export interface components {
             policies?: components["schemas"]["EnforcementPolicyResult"][];
             /** Components */
             components?: components["schemas"]["EnforcementComponentResult"][];
+        };
+        /** RetentionSnapshot */
+        RetentionSnapshot: {
+            /** Revision */
+            revision: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "not_configured" | "pending" | "applied" | "failed";
+            /** Checked At */
+            checked_at: string | null;
+            /** Max Age Days */
+            max_age_days: number | null;
+            /** Max Bytes */
+            max_bytes: number | null;
+            current: components["schemas"]["CurrentRetention"] | null;
+        };
+        /** RetentionUpdate */
+        RetentionUpdate: {
+            /** Max Age Days */
+            max_age_days: number;
+            /** Max Bytes */
+            max_bytes: number;
+            /** Revision */
+            revision: string;
         };
         /** RevalidationList */
         RevalidationList: {
@@ -1965,6 +2719,39 @@ export interface components {
             label?: string | null;
             /** Target Ref */
             target_ref?: string | null;
+        };
+        /** RiskBoard */
+        RiskBoard: {
+            /** Report Id */
+            report_id: string;
+            /** Report Revision */
+            report_revision: number;
+            /** Report Sha256 */
+            report_sha256: string;
+            /** Findings */
+            findings: components["schemas"]["RiskFinding"][];
+            /** Pending Checks */
+            pending_checks: {
+                [key: string]: string[];
+            };
+        };
+        /** RiskFinding */
+        RiskFinding: {
+            /** Check Id */
+            check_id: string;
+            /** Question */
+            question: string;
+            /**
+             * Security
+             * @enum {string}
+             */
+            security: "FAIL" | "PASS";
+            /** Impact */
+            impact: string | null;
+            /** Verification Level */
+            verification_level: string | null;
+            /** Observations */
+            observations: string[];
         };
         /** RouteAuditActor */
         RouteAuditActor: {
@@ -2108,6 +2895,14 @@ export interface components {
             source_windows?: {
                 [key: string]: components["schemas"]["RuntimeSourceWindow"];
             };
+            /** Mapping Issues */
+            mapping_issues?: {
+                [key: string]: unknown;
+            }[];
+            /** Supporting Evidence */
+            supporting_evidence?: {
+                [key: string]: unknown;
+            }[];
         };
         /** RuntimeCheckLink */
         RuntimeCheckLink: {
@@ -2126,15 +2921,26 @@ export interface components {
             /** Limitation */
             limitation: string;
             update: components["schemas"]["CheckPackLink"];
+            update_execution?: components["schemas"]["UpdateCheckExecution"];
             /** Observed Events */
             observed_events: number;
+            /**
+             * Declared Events
+             * @default 0
+             */
+            declared_events: number;
+            /**
+             * Related Events
+             * @default 0
+             */
+            related_events: number;
             /** Evidence Refs */
             evidence_refs: components["schemas"]["CheckEvidenceRef"][];
             /**
              * Observation State
              * @enum {string}
              */
-            observation_state: "observed" | "unobserved";
+            observation_state: "observed" | "unobserved" | "declared";
         };
         /** RuntimeEventList */
         RuntimeEventList: {
@@ -2697,6 +3503,37 @@ export interface components {
             /** Error */
             error?: string | null;
         };
+        /** UpdateCheckExecution */
+        UpdateCheckExecution: {
+            /**
+             * State
+             * @default missing
+             * @enum {string}
+             */
+            state: "missing" | "retired" | "blocked" | "bound";
+            /** Basis */
+            basis?: ("historical" | "current") | null;
+            /** Recorded Verdict */
+            recorded_verdict?: ("PASS" | "FAIL" | "UNKNOWN" | "NOT_APPLICABLE") | null;
+            /** Reason Codes */
+            reason_codes?: string[];
+            /** Report Ref */
+            report_ref?: {
+                [key: string]: unknown;
+            } | null;
+            /** Result Ref */
+            result_ref?: {
+                [key: string]: unknown;
+            } | null;
+            /** Evidence Ref */
+            evidence_ref?: {
+                [key: string]: unknown;
+            } | null;
+            /** Links */
+            links?: {
+                [key: string]: string | null;
+            };
+        };
         /** UpdateExecutionSettings */
         UpdateExecutionSettings: {
             /** Available */
@@ -2807,6 +3644,8 @@ export interface components {
              */
             mode: "validate" | "update";
             policy: components["schemas"]["DocumentSelection"];
+            /** Policy Binding */
+            policy_binding?: ("baseline" | "candidate") | null;
             environment?: components["schemas"]["DocumentSelection"] | null;
             baseline?: components["schemas"]["DocumentSelection"] | null;
             candidate?: components["schemas"]["DocumentSelection"] | null;
@@ -2826,6 +3665,7 @@ export interface components {
         };
         /** VerificationDetail */
         VerificationDetail: {
+            deployment_candidate?: components["schemas"]["DeploymentCandidate"] | null;
             item: components["schemas"]["VerificationResult"];
             /** @description 계약(verification-result 0.2)에서 만든 보고서 화면 자료. */
             report: components["schemas"]["ReportView"];
@@ -2842,6 +3682,8 @@ export interface components {
         };
         /** VerificationList */
         VerificationList: {
+            /** Deployment Required Checks */
+            deployment_required_checks: string[];
             /** Items */
             items: components["schemas"]["VerificationResult"][];
             /** Invalid */
@@ -3018,7 +3860,7 @@ export interface components {
                 };
                 engine_container?: string | null;
                 /** @enum {unknown} */
-                gateway_schema_version?: "runtime-mvp/1.1" | "runtime-mvp/1.2";
+                gateway_schema_version?: "runtime-mvp/1.1" | "runtime-mvp/1.2" | "runtime-mvp/1.3";
                 /** @enum {unknown} */
                 gateway_cache_isolation?: "off" | "per_principal";
                 /** @description 정책에 intent가 없을 때 쓰는 runtime-enforcement-intent/1.1 원본. runtime이 내부 필드를 검증한다. */
@@ -3257,7 +4099,7 @@ export interface components {
                 }[];
             };
             runtime: {
-                /** @description runtime-mvp/1.1·1.2 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지. */
+                /** @description runtime-mvp/1.1·1.2·1.3 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지. */
                 gateway: {
                     allowed_models: string[];
                     output_default_tokens: number;
@@ -3267,6 +4109,36 @@ export interface components {
                     profile?: string;
                     max_n?: number;
                     extra_fields?: Record<string, never>;
+                    /** @description Gateway 1.3에서 두 기능의 허용 여부를 명시한다. 도구를 열 때 허용할 이름을 지정한다. */
+                    field_opening?: {
+                        tools: {
+                            enabled: boolean;
+                            required_role?: string;
+                            allowed_tool_names?: string[];
+                            tool_roles?: {
+                                [key: string]: string[];
+                            };
+                            max_tools?: number;
+                            max_tool_definition_bytes?: number;
+                            max_total_definition_bytes?: number;
+                            tool_choice?: ("none" | "named" | "required" | "auto")[];
+                            parallel_tool_calls?: boolean;
+                        };
+                        structured_output: {
+                            enabled: boolean;
+                            required_role?: string;
+                            /** @enum {unknown} */
+                            mode?: "limits" | "registered";
+                            registered_sha256?: string[];
+                            limits?: {
+                                max_schema_bytes?: number;
+                                max_depth?: number;
+                                max_properties?: number;
+                                max_enum_items?: number;
+                                allowed_keywords?: ("type" | "properties" | "required" | "items" | "enum" | "const" | "minimum" | "maximum" | "minLength" | "maxLength" | "minItems" | "maxItems" | "additionalProperties" | "description" | "title")[];
+                            };
+                        };
+                    };
                 };
                 /** @description runtime-enforcement-intent 문서를 그대로 담는다. 내부 형식 검증은 runtime이 한다. 쓰지 않으면 null. */
                 enforcement: null | {
@@ -3490,6 +4362,17 @@ export interface components {
                 model: string | null;
                 max_tokens: number | null;
                 n: number | null;
+                /**
+                 * @description KV 전체 계측 또는 일부 생산자 출처를 확인하지 못한 사유.
+                 * @enum {unknown}
+                 */
+                kv_prefix_reuse_reason?: "audit_not_configured" | "request_window_incomplete" | "request_records_ambiguous" | "request_context_unverified" | "audit_window_incomplete" | "audit_record_missing" | "audit_records_ambiguous" | "audit_context_mismatch" | "audit_hits_invalid_or_clipped" | "producer_unverified" | "audit_read_failed";
+                /** @description vLLM이 이 요청에서 관측한 재사용 블록 수. 항목이 없으면 계측 미확인. */
+                kv_prefix_reuse?: {
+                    same_principal_blocks: number;
+                    cross_principal_blocks: number;
+                    source_unknown_blocks: number;
+                };
                 /** @description 요청에 적용된 사용자별 prefix cache 분리 상태. applied가 null이면 구형 runtime 또는 확인할 수 없는 형식이다. */
                 cache_isolation: {
                     /** @enum {unknown} */
@@ -3554,6 +4437,7 @@ export interface components {
             auth: {
                 state: string | null;
                 principal_id: string | null;
+                group_id?: string | null;
                 roles: string[];
             };
             policy: {
@@ -3704,7 +4588,7 @@ export interface components {
             /** @enum {unknown} */
             tier: "plugin_matched" | "plugin_candidates" | "time_window_only" | "insufficient_coverage";
             /** @enum {unknown} */
-            reason?: "batch_scope" | "degraded_coverage" | "slot_overflow" | "slot_copy_predates_event" | "relay_gap_overlap" | "event_before_oldest_audit_record";
+            reason?: "batch_scope" | "degraded_coverage" | "slot_overflow" | "slot_copy_predates_event" | "relay_gap_overlap" | "event_before_oldest_audit_record" | "conflicting_audit_ids" | "unresolved_audit" | "non_request_scope" | "multiple_requests" | "duplicate_candidate" | "incomplete_batch";
             plugin_match: components["schemas"]["RuntimeRequestDetail_plugin_attribution_match"] | null;
             plugin_matches: components["schemas"]["RuntimeRequestDetail_plugin_attribution_match"][];
             coverage?: components["schemas"]["RuntimeRequestDetail_plugin_attribution_coverage"];
@@ -3759,6 +4643,8 @@ export interface components {
             source: "sys_audit" | "sync_stage_slot";
             audit_event?: string | null;
             stage?: string | null;
+            stage_id?: number;
+            batch_tick?: number;
             /** @constant */
             slot_state?: "entered";
             pid?: number | null;
@@ -3818,6 +4704,12 @@ export interface components {
              */
             overall: "ok" | "degraded";
             target: {
+                snapshot_timing?: {
+                    configured_interval_s: number;
+                    query_timeout_s: number;
+                    poll_interval_s: number;
+                    stale_after_s: number;
+                } | null;
                 target_ref: components["schemas"]["Common_local_id"] | null;
                 target_id: string | null;
                 registration: string;
@@ -3825,6 +4717,8 @@ export interface components {
                 instance_id: string | null;
                 instance_state: string;
                 instance_observed_at: components["schemas"]["Common_nullable_timestamp"];
+                /** @description Stable start of the observed instance scope, shared with GPU status. Contains no instance identifier. */
+                scope_started_at?: components["schemas"]["Common_nullable_timestamp"];
                 instance_pod: string | null;
                 instance_restart_count: number | null;
                 /** @description 대상 불일치로 신규 추론 요청을 보류(503)하는 중이면 그 사유. */
@@ -3856,6 +4750,13 @@ export interface components {
                 /** @description runtime 정책 파일 형식(예: runtime-mvp/1.1). */
                 schema: string | null;
                 profile: string | null;
+                feature_switches?: {
+                    tools: boolean;
+                    structured_output: boolean;
+                    multimodal: boolean;
+                } | null;
+                /** @description Gateway가 사전 시험한 기능 조합에 포함되는지 표시합니다. 현재 배포의 시험 결과는 별도로 확인합니다. */
+                tested_combination?: boolean | null;
                 /** @description 시험 전용 프로필(zeroday-lab). 승인된 운영 정책이 아니다. */
                 test_only: boolean;
                 /** @description 사용자별 prefix cache 분리 설정과 현재 준비 상태. mode가 null이면 구형 runtime 또는 확인할 수 없는 형식이다. */
@@ -4441,7 +5342,7 @@ export interface components {
                 }[];
             };
             runtime: {
-                /** @description runtime-mvp/1.1·1.2 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지. */
+                /** @description runtime-mvp/1.1·1.2·1.3 정책 본문에서 공통 필드(schema_version, policy_id, policy_version, target_id, valid_from/until, approval_ref)를 뺀 나머지. */
                 gateway: {
                     allowed_models: string[];
                     output_default_tokens: number;
@@ -4451,6 +5352,36 @@ export interface components {
                     profile?: string;
                     max_n?: number;
                     extra_fields?: Record<string, never>;
+                    /** @description Gateway 1.3에서 두 기능의 허용 여부를 명시한다. 도구를 열 때 허용할 이름을 지정한다. */
+                    field_opening?: {
+                        tools: {
+                            enabled: boolean;
+                            required_role?: string;
+                            allowed_tool_names?: string[];
+                            tool_roles?: {
+                                [key: string]: string[];
+                            };
+                            max_tools?: number;
+                            max_tool_definition_bytes?: number;
+                            max_total_definition_bytes?: number;
+                            tool_choice?: ("none" | "named" | "required" | "auto")[];
+                            parallel_tool_calls?: boolean;
+                        };
+                        structured_output: {
+                            enabled: boolean;
+                            required_role?: string;
+                            /** @enum {unknown} */
+                            mode?: "limits" | "registered";
+                            registered_sha256?: string[];
+                            limits?: {
+                                max_schema_bytes?: number;
+                                max_depth?: number;
+                                max_properties?: number;
+                                max_enum_items?: number;
+                                allowed_keywords?: ("type" | "properties" | "required" | "items" | "enum" | "const" | "minimum" | "maximum" | "minLength" | "maxLength" | "minItems" | "maxItems" | "additionalProperties" | "description" | "title")[];
+                            };
+                        };
+                    };
                 };
                 /** @description runtime-enforcement-intent 문서를 그대로 담는다. 내부 형식 검증은 runtime이 한다. 쓰지 않으면 null. */
                 enforcement: null | {
@@ -4577,7 +5508,13 @@ export interface operations {
     };
     events_api_runtime_events_get: {
         parameters: {
-            query?: never;
+            query?: {
+                source?: ("tetragon" | "hubble") | null;
+                from?: string | null;
+                to?: string | null;
+                event_id?: string | null;
+                verdict?: ("dropped" | "forwarded" | "policy_denied") | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4591,6 +5528,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RuntimeEventList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4793,6 +5739,490 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["GpuStatusResponse"];
+                };
+            };
+        };
+    };
+    check_update_evidence_api_runtime_checks__framework_id__update_evidence_get: {
+        parameters: {
+            query: {
+                report_id: string;
+                revision: number;
+                sha256: string;
+                artifact_sha256?: string | null;
+            };
+            header?: never;
+            path: {
+                framework_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_access_api_runtime_access_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessSnapshot"];
+                };
+            };
+        };
+    };
+    update_access_api_runtime_access_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_access_api_runtime_access_preview_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AccessUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_api_runtime_account_activity_get: {
+        parameters: {
+            query?: {
+                minutes?: "30" | "60";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccountActivity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_maintenance_api_runtime_maintenance_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceState"];
+                };
+            };
+        };
+    };
+    change_maintenance_api_runtime_maintenance_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MaintenanceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MaintenanceState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    asset_history_api_runtime_asset_history_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AssetHistory"];
+                };
+            };
+        };
+    };
+    read_node_api_runtime_node_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSnapshot"];
+                };
+            };
+        };
+    };
+    update_node_api_runtime_node_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    backup_node_api_runtime_node_backup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRevision"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_node_api_runtime_node_restore_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRestore"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restart_node_api_runtime_node_restart_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NodeRestart"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NodeSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_notifications_api_runtime_notifications_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSnapshot"];
+                };
+            };
+        };
+    };
+    save_notifications_api_runtime_notifications_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NotificationSelection"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NotificationSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_retention_api_runtime_retention_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSnapshot"];
+                };
+            };
+        };
+    };
+    save_retention_api_runtime_retention_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RetentionUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RetentionSnapshot"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5488,6 +6918,38 @@ export interface operations {
             };
         };
     };
+    read_review_api_policies__doc_id__revisions__revision__risk_review_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                doc_id: string;
+                revision: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RiskBoard"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_bundle_api_policies__doc_id__revisions__revision__bundle_post: {
         parameters: {
             query?: never;
@@ -5797,6 +7259,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EvidenceList"];
+                };
+            };
+        };
+    };
+    verify_evidence_api_evidence_verify_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvidenceVerificationRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvidenceVerification"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

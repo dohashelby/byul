@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 from ..operations.agent import Agent, Config, ID, Rejected, locked
+from ..common.kube_context import sensor_namespace
 from .sync import SyncFailure, TETRAGON_LOAD_MAX_SECONDS, sync
 
 
@@ -22,6 +23,7 @@ def main(args):
                 args.bundle_root,
                 args.context,
                 args.namespace,
+                sensor_namespace=sensor_namespace(getattr(args, "sensor_namespace", None)),
                 kubeconfig=args.kubeconfig,
                 token_env_file=args.token_env_file,
                 status_url=args.status_url,

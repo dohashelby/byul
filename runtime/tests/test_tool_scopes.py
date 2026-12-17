@@ -18,13 +18,13 @@ def test_prepared_output_preserves_unchanged_bytes_and_observation_only_policy(t
     expected = json.loads((fixtures / "prepared_lab_sha256.json").read_text())
     expected.update(json.loads((fixtures / "prepared_observation_only_sha256.json").read_text()))
     output = tmp_path / "new"
-    intent = ROOT / "deploy/gpu-lab/intent.aws-lab.json"
+    intent = ROOT / "lab/gpu-lab/intent.aws-lab.json"
     prepare_tool.prepare(intent, IMAGE, output, context="byul-aws-lab")
     assert {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in output.iterdir()} == expected
 
 
 def test_prepare_uses_intent_namespace_and_explicit_context(tmp_path):
-    document = json.loads((ROOT / "deploy/gpu-lab/intent.aws-lab.json").read_text())
+    document = json.loads((ROOT / "lab/gpu-lab/intent.aws-lab.json").read_text())
     document["namespace"] = "payments"
     intent = tmp_path / "intent.json"
     intent.write_text(json.dumps(document))
@@ -73,8 +73,8 @@ def test_cli_missing_namespace_and_context_exit_two_before_execution():
 
 def test_aws_units_preserve_old_scope_as_explicit_arguments():
     for relative in (
-        "deploy/gpu-lab/host/byul-observation-feed.service",
-        "deploy/gpu-lab-sglang/byul-observation-feed.service",
+        "lab/gpu-lab/host/byul-observation-feed.service",
+        "lab/gpu-lab-sglang/byul-observation-feed.service",
     ):
         line = next(line for line in (ROOT / relative).read_text().splitlines() if line.startswith("ExecStart="))
         assert "--kube-context byul-aws-lab " in line

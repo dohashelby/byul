@@ -13,8 +13,8 @@ from .operations import load_tokens
 
 
 def issue(token_id: str, role: str, server: str | None, token_file: Path) -> dict:
-    if role != "agent" and server is not None:
-        raise ValueError("server scope is only supported for agents")
+    if role not in {"agent", "gateway"} and server is not None:
+        raise ValueError("server scope requires an agent or Gateway token")
     token = secrets.token_urlsafe(32)
     entry = {"id": token_id, "role": role, "sha256": hashlib.sha256(token.encode()).hexdigest()}
     if server is not None:
@@ -34,7 +34,7 @@ def main(argv=None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     new = commands.add_parser("new", help="write a new 0600 token file without overwriting")
     new.add_argument("--id", required=True)
-    new.add_argument("--role", required=True, choices=("viewer", "runtime_operator", "approver", "agent"))
+    new.add_argument("--role", required=True, choices=("viewer", "runtime_operator", "approver", "agent", "gateway"))
     new.add_argument("--server")
     new.add_argument("--token-file", type=Path, required=True)
     args = parser.parse_args(argv)

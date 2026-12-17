@@ -20,7 +20,7 @@
 | `bundle_root` / `journal` | 노드의 정책 묶음 부모 경로와 기록 저장 위치를 각각 입력합니다. JSON 예시는 호스트 디스크를 사용합니다. 기존 CSI PVC를 쓸 때는 `journal` 객체에 `{"existing_pvc": "승인된-PVC-이름", "pvc_subpath": "gateway-journal"}`을 지정하고 아래의 준비 절차를 따릅니다. |
 | `node_selector`, `tolerations` / `resources` | 저장·수집 인프라가 준비된 노드를 선택합니다. 필요한 toleration과 Kubernetes CPU·메모리 요청·제한만 넣습니다. |
 | `observation_scope` | E1 요청과 센서 사건을 대조할 때 `environment`와 실행마다 새 `run_id`를 지정합니다. 같은 두 값을 Gateway 요청 저널과 센서 사건 레코드의 범위에 적용합니다. |
-| `capacity` | 활성 추론 `max_concurrent_requests`, 활성 연결 `max_connections`, 헤더·본문 `request_header_timeout_s`·`request_body_timeout_s`, 엔진 중계 `relay_timeout_s`, 스트림 유휴 `stream_idle_timeout_s`, 전체 요청 `request_deadline_s`, 엔진 상태 확인 `status_timeout_s`, 선택형 스트림 유휴 연결 확인 `stream_liveness_interval_s`를 지정할 수 있습니다. |
+| `capacity` | 활성 추론 `max_concurrent_requests`, 활성 연결 `max_connections`, 대기 시간 `fair_queue_wait_s`(0~60초)·대기 수 `fair_queue_max_waiting`(0 이상), Pod 조회 주기 `target_snapshot_interval_s`(기본 5초, 최대 5초), 수집 주기·만료 `collector_interval_s`·`collector_stale_after_s`, 자산 검사와 기록 정리 주기 `asset_interval_s`·`retention_interval_s`, 헤더·본문 `request_header_timeout_s`·`request_body_timeout_s`, 엔진 중계 `relay_timeout_s`, 스트림 유휴 `stream_idle_timeout_s`, 전체 요청 `request_deadline_s`, 엔진 상태 확인 `status_timeout_s`, 선택형 스트림 유휴 연결 확인 `stream_liveness_interval_s`를 지정할 수 있습니다. |
 
 대상 묶음의 `model.id`는 엔진의 모델 목록에 실제로 보이고, Gateway 정책의 `allowed_models`에 포함되며, 같은 ID를 키로 사용한 `engine.model_map`이 있어야 정책 전환 확인 요청을 보낼 수 있습니다. 추가 앱 별칭은 정책과 매핑에 함께 지정합니다. SGLang 0.5.23 Python 서버에서 판본을 대조하는 배포는 내부 `engine.version_path`를 `/server_info`로 지정하고 응답의 `version`이 등록값과 같은지 확인합니다. 이 주소는 승인된 엔진 내부 연결에서만 조회합니다. 직접 Pod 라우팅에서 등록 판본을 확인하지 못한 Pod는 후보에서 제외됩니다. [SGLang 0.5.23 서버 판본 응답](https://github.com/sgl-project/sglang/blob/v0.5.23/python/sglang/srt/entrypoints/http_server.py#L805-L832)
 
@@ -50,7 +50,7 @@ vLLM 0.34.0 텍스트 배포에는 [엔진 출력 시퀀스 제한 패치](vllm-
 
 수집기는 JSONL과 heartbeat를 호스트의 `OBSERVATION_DIR`에 씁니다. 기본값은 `/srv/serving/observation`입니다. 기존 호스트 디렉터리는 `observation_host_path`와 `OBSERVATION_DIR`로 유지할 수 있습니다. 기존 배포를 갱신할 때는 Gateway 설정을 렌더링하고 수집기의 heartbeat 경로 옵션도 위 값으로 바꿉니다. `OBSERVATION_FEED_PATH_MISMATCH`가 표시되면 수집기 heartbeat의 `feed_path`와 Gateway `node.toml`의 `observation_feeds`, 읽기 전용 마운트를 대조합니다. 위 경로 옵션은 heartbeat의 `feed_path`에 Gateway가 마운트해서 읽는 절대 경로를 기록합니다. 실제 Gateway 설정의 feed 경로와 정확히 같아야 합니다. 경로 옵션을 생략하면 기존대로 수집기 출력 파일 경로를 기록합니다.
 
-두 수집 명령은 별도 터미널이나 서비스로 실행합니다. E1에서 시각을 대조할 때는 현재 Gateway Pod와 `/api/status`의 `observation_session_id`를 기준으로 `tools.tetragon_identities`의 `--clock-gateway-pod`, `--clock-gateway-session-id`, `--reader-group 10000`을 지정하고 `tetragon-identities.json`을 같은 경로에 씁니다. Gateway 재시작 후 새 세션으로 다시 수집합니다. 실제 노드별 시각 표본과 센서 상태를 확인합니다. [Tetragon 프로세스 귀속과 상태 확인](../../../docs/Tetragon_운영귀속_복구_20261106.md)
+두 수집 명령은 별도 터미널이나 서비스로 실행합니다. E1에서 시각을 대조할 때는 현재 Gateway Pod와 `/api/status`의 `observation_session_id`를 기준으로 `tools.tetragon_identities`의 `--clock-gateway-pod`, `--clock-gateway-session-id`, `--reader-group 10000`을 지정하고 `tetragon-identities.json`을 같은 경로에 씁니다. Gateway 재시작 후 새 세션으로 다시 수집합니다. 실제 노드별 시각 표본과 센서 상태를 확인합니다. [센서 피드와 신원 수집](INSTALL.md#7-센서-피드와-신원-수집)
 
 단일 엔진 Pod의 단계 로그를 함께 확인하려면 고객 입력에 `"phase_timeline": true`를 추가합니다. Gateway는 기존 읽기 전용 관측 마운트의 `phase-timeline.json`을 사용합니다. 승인 묶음의 적용된 `enforcement_intent`와 기존 수집 자격의 해당 엔진 Pod 로그 읽기 권한을 먼저 확인합니다. 단계 분류에는 단계 규칙을 지원하는 intent 판본을 사용합니다.
 
@@ -79,7 +79,7 @@ python3 -B deploy/install/refresh_engine_audit.py \
 
 ```sh
 kubectl --context "$BYUL_CONTEXT" -n "$BYUL_NAMESPACE" \
-  port-forward deployment/serving-gateway 18080:8080
+  port-forward deployment/serving-gateway "18080:${BYUL_GATEWAY_PORT:-8080}"
 ```
 
 앱 HTTPS와 운영 터널에 접근할 수 있는 승인된 인수 런너에서 `SSL_CERT_FILE`을 고객 CA 검증 경로로 지정합니다. Platform이 운영 터널과 같은 호스트·네트워크 공간에 있으면 `RUNTIME_BASE_URL=http://127.0.0.1:18080`을 사용할 수 있습니다. 다른 곳에서 실행할 때는 Platform에서 접근 가능한 보호된 운영 주소를 사용합니다.
@@ -114,7 +114,7 @@ deploy_bundle() {
   sudo -E .venv/bin/python -m serving_runtime bundle deploy \
     --context "$BYUL_CONTEXT" --namespace "$BYUL_NAMESPACE" --kubeconfig "$KUBECONFIG" \
     --bundle-root "$BUNDLE_ROOT" --deployment-guard "$GUARD_FILE" \
-    --token-env-file "$TOKEN_ENV" --status-url http://127.0.0.1:8080 "$@"
+    --token-env-file "$TOKEN_ENV" --status-url "http://127.0.0.1:${BYUL_GATEWAY_PORT:-8080}" "$@"
 }
 deploy_bundle --bundle-dir "$CANDIDATE_DIR" --dry-run &&
 deploy_bundle --existing "$BASE_ID" --dry-run
@@ -126,40 +126,9 @@ deploy_bundle --existing "$BASE_ID" --dry-run
 
 ## 기록 보관
 
-Gateway의 보관 기본값은 7일 또는 관리 대상 기록 합산 5GiB 중 먼저 도달하는 쪽입니다. 삭제 집행이 기본으로 켜져 있으며 1시간마다 `record_retention` 상태를 갱신합니다. 보류 파일을 먼저 연결하고, 삭제 예정량을 확인할 때는 보고 모드로 실행해 `GET /api/collectors`를 조회합니다. 관리 대상은 Gateway 요청·경로 거부, 엔진 수신증, Gateway 관측 저널입니다. 통제 노드에 중계한 엔진 감사 JSONL·슬롯과 원본 센서 피드는 별도로 용량을 계산합니다.
+Gateway의 보관 기본값은 7일 또는 관리 대상 기록 합산 5 GiB 중 먼저 도달하는 쪽이며 삭제 집행이 기본으로 켜져 있습니다. `--retention-*` 실행 인자, `node.toml` 설정, 보류 파일(`runtime-retention-hold/1.0`) 형식과 디스크 산정 기준의 상세 안내는 [설치 안내의 기록 보관](INSTALL.md#기록-보관)을 참고하십시오.
 
-| 옵션 | 값 |
-| --- | --- |
-| `--retention-max-age-days` | 양수 일수. 예를 들어 7 |
-| `--retention-max-bytes` | 양의 정수 바이트. 5GiB는 5368709120 |
-| `--retention-hold` | 읽기 전용으로 마운트한 보류 JSON의 컨테이너 내 경로 |
-| `--retention-enforce` / `--no-retention-enforce` | 기본값은 삭제 집행입니다. 보고 모드에는 `--no-retention-enforce`를 지정합니다. |
-
-Gateway 실행 인자에서 설정하는 예입니다. 보류 파일 경로는 운영자가 준비한 읽기 전용 마운트와 맞춥니다.
-
-```sh
-serving-runtime serve --config "$NODE_CONFIG" \
-  --retention-max-age-days 7 --retention-max-bytes 5368709120 \
-  --retention-hold "$RETENTION_HOLD_PATH" --no-retention-enforce
-```
-
-렌더한 배포에서는 같은 값을 `node.toml` 최상위에 `retention_max_age_days`, `retention_max_bytes`, `retention_hold_path`, `retention_enforce`로 지정할 수 있습니다. 렌더한 ConfigMap은 불변이므로 배포 원본의 새 리비전에서 설정과 참조를 함께 갱신합니다. 보류 파일은 다음 구조로 준비합니다. 실제 보류에는 승인된 ID를 추가합니다.
-
-```json
-{"schema":"runtime-retention-hold/1.0","run_ids":[],"request_ids":[]}
-```
-
-보류된 기록과 삭제 여부를 판단할 수 없는 기록은 유지되므로 디스크에는 별도 여유가 필요합니다. 장기 보관은 고객 로그 시스템에 권한이 제한된 수집 경로로 반출합니다. 반출 대상, 보존 기간, 조회 권한을 고객이 지정하고 원본과 반출본의 해시를 대조합니다. 사건 분석의 읽기 예산은 [설치 안내의 고정값](INSTALL.md#고정값과-의미)에서 확인합니다. 로컬 보관을 늘려도 오래된 사건의 단독 귀속 범위가 함께 늘어나지는 않습니다.
-
-| 디스크 산정 입력 | 12/10 측정값 | 산정 |
-| --- | --- | --- |
-| 정상 요청 수·경과 시간 | — | 성공 요청 수 및 측정 초 |
-| Gateway 요청·경로 거부·수신증 증가량 | — | 종료 누적 바이트 − 시작 누적 바이트 |
-| Gateway 관측 저널 증가량 | — | 같은 방식으로 산정 |
-| 엔진 감사 증가량(엔진 노드 / 통제 사본)·슬롯 | — | 두 호스트의 증가량과 슬롯 사용량을 각각 기록 |
-| 요청당 관리 저널 바이트 | — | 관리 대상 증가 바이트 ÷ 성공 요청 수 |
-| 기본 한도로 보관 가능한 요청 수·시간 | — | 5GiB와 7일 중 먼저 닿는 기준을 관측 처리량으로 환산 |
-| 통제 감사의 하루 증가량·필요 디스크 | — | 관측 증가율 × 24시간. 보류·회전·반출 지연 여유를 별도로 합산 |
+사건 분석의 읽기 예산은 [설치 안내의 고정값](INSTALL.md#고정값과-의미)에서 확인합니다. 로컬 보관을 늘려도 오래된 사건의 단독 귀속 범위가 함께 늘어나지는 않습니다.
 
 ## 복구 리허설
 
@@ -191,7 +160,7 @@ stat -c '%u:%g %a %n' /journal-pvc /journal-pvc/gateway-journal
 checkpoint recovered "$BASE_ID" "$BASE_SHA" --previous-checkpoint "$REPORT_DIR/rolled-back.json"
 ```
 
-새 요청 기록의 활성 묶음 해시와 이전 요청의 세션·당시 묶음 해시·최종 레코드 해시를 각각 대조합니다. 새로 내려받은 전체 증거의 생성 시각은 바뀔 수 있어 파일 해시는 다운로드별로 검증합니다. 두 대상이 같은 원본 노드를 쓰는 경우에는 두 볼륨과 두 성공 요청을 각각 확인합니다. [Kubernetes 비정상 노드 종료](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown-handling)
+새 요청 기록의 활성 묶음 해시와 이전 요청의 세션·당시 묶음 해시·최종 레코드 해시를 각각 대조합니다. 새로 내려받은 전체 증거의 생성 시각은 바뀔 수 있어 파일 해시는 다운로드별로 검증합니다. 두 대상이 같은 원본 노드를 쓰는 경우에는 두 볼륨과 두 성공 요청을 각각 확인합니다. [Kubernetes 비정상 노드 종료](https://kubernetes.io/docs/concepts/cluster-administration/node-shutdown/#non-graceful-node-shutdown)
 
 ### 별도 백업으로 복원
 
@@ -203,7 +172,7 @@ checkpoint recovered "$BASE_ID" "$BASE_SHA" --previous-request-id "$PREVIOUS_REQ
 
 복구 체크포인트는 이전·신규 Gateway 세션이 다르고 두 요청의 증거를 모두 조회할 수 있는지 검사합니다. 실제 노드 교체, PVC 재연결과 허용 중단 시간을 함께 기록합니다. [Gateway 백업과 단일 작성자 복구](../../install/README.md#gateway-저널-백업과-복구)
 
-## 12/5–7 독립 리허설
+## 독립 운영 리허설
 
 이 문서와 배포 입력만 받은 운영자가 설치, 실제 앱 연결, 정책 변경과 원복, 정확한 요청 ID 조사, 이전 기록 복구를 순서대로 진행합니다. 사용한 판본과 환경, 각 체크포인트 결과, 안내가 부족해 멈춘 단계와 필요한 도움을 기록합니다. 작성자가 대신 수행한 단계는 독립 확인에 포함하지 않습니다.
 

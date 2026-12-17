@@ -35,6 +35,7 @@ class InstallRoleTests(unittest.TestCase):
         self.full = self.root / "install.env"
         self.full.write_text(
             "CONTEXT=cluster.test\nNAMESPACE=serving-test\nSERVER_ID=node-test\n"
+            "OBSERVATION_USER=node-observer\n"
             "PLATFORM_URL=https://private-platform.invalid\n"
             f"AGENT_TOKEN_FILE={inputs['token']}\nVIEWER_ENV_FILE={inputs['viewer']}\n"
             f"KUBECONFIG_FILE={inputs['kubeconfig']}\n"
@@ -42,7 +43,7 @@ class InstallRoleTests(unittest.TestCase):
         self.full.chmod(0o600)
         # An engine node reads nothing from Kubernetes and never talks to the platform.
         self.engine = self.root / "engine.env"
-        self.engine.write_text("OBSERVE_GID=10010\n")
+        self.engine.write_text("OBSERVATION_USER=node-observer\nOBSERVE_GID=10010\n")
         self.engine.chmod(0o600)
 
     def config(self, role="all"):
@@ -81,8 +82,19 @@ class InstallRoleTests(unittest.TestCase):
         with self.assertRaises(installer.InstallError):
             installer.load_config(self.engine)
 
+    def test_every_role_requires_explicit_observation_owner(self):
+        original = self.full.read_text()
+        for role in installer.ROLES:
+            for replacement in ("", "OBSERVATION_USER=\n"):
+                with self.subTest(role=role, replacement=replacement):
+                    self.full.write_text(original.replace("OBSERVATION_USER=node-observer\n", replacement))
+                    with self.assertRaisesRegex(installer.InstallError, "OBSERVATION_USER"):
+                        installer.load_config(self.full, role)
+        self.engine.write_text("OBSERVATION_USER=node-observer\n")
+        self.assertEqual(self.config("engine")["OBSERVATION_USER"], "node-observer")
+
     def test_engine_role_still_validates_what_it_uses(self):
-        self.engine.write_text("OBSERVE_GID=10000\nGATEWAY_DATA_GID=10000\n")
+        self.engine.write_text("OBSERVATION_USER=node-observer\nOBSERVE_GID=10000\nGATEWAY_DATA_GID=10000\n")
         with self.assertRaises(installer.InstallError):
             installer.load_config(self.engine, "engine")
 

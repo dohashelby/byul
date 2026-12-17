@@ -70,11 +70,11 @@ def build_state(settings: Settings) -> AppState:
     cleanup: list[Any] = []
 
     if settings.runtime_base_url:
-        client = RuntimeClient(settings.runtime_base_url, settings.runtime_viewer_token)
+        client = RuntimeClient(settings.runtime_base_url, settings.runtime_viewer_token, timeout=settings.runtime_query_timeout_s)
         cleanup.append(client.close)
         evidence_client = None
         if settings.evidence_export_configured:
-            evidence_client = RuntimeClient(settings.runtime_base_url, settings.runtime_evidence_export_token)
+            evidence_client = RuntimeClient(settings.runtime_base_url, settings.runtime_evidence_export_token, timeout=settings.runtime_query_timeout_s)
             cleanup.append(evidence_client.close)
         runtime: RuntimeSource = LiveRuntimeSource(
             client, settings.runtime_base_url, evidence_client=evidence_client,

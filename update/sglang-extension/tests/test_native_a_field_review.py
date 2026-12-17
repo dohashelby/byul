@@ -243,3 +243,44 @@ def test_same_example_evidence_judges_and_reports_without_pass_or_measured_promo
     assert report.execution_attempt_id=='EXAMPLE-field-trial'
     assert evd.ref() in report.inputs_manifest and result.ref() in report.inputs_manifest
     assert store.verify()==[]
+
+
+@pytest.mark.parametrize('module,method', [
+    ('RequestValidation', '_read_validated_request'),
+    ('RequestDelivery', '_relay_stream_and_record'),
+    ('RequestFlow', 'chat'),
+])
+def test_checkout_flow_checks_split_loaded_methods(monkeypatch, module, method):
+    from serving_runtime.gateway import request_flow
+    from guard_sglang.native_a.sglang_reuse_a_gateway_case_binding import SglangOwnedGatewayCaseBinding
+    plan, *_ = trial('0.5.23')
+    binding = SglangOwnedGatewayCaseBinding({'0-before': plan.scope}, key=b'a' * 32)
+    flow = object.__new__(request_flow.RequestFlow)
+    assert binding.wrap_flow(flow).original is flow
+    monkeypatch.setattr(getattr(request_flow, module), method, lambda *args: None)
+    with pytest.raises(ValueError, match='FLOW_CODE_INVALID'):
+        binding.wrap_flow(flow)
+
+
+@pytest.mark.parametrize('version', ['0.5.22', '0.5.23'])
+def test_checkout_gateway_sources_never_substitute_for_fixed_image(version):
+    from pathlib import Path
+    from guard_sglang.native_a.sglang_reuse_a_field_review import (
+        gateway_source_candidates, gateway_source_preflight,
+    )
+    from guard_sglang.native_a.sglang_reuse_a_gateway_image_sources import IMAGE_REFERENCE
+    root = Path(__file__).resolve().parents[3] / 'runtime/src'
+    local = {row['path']: (root / row['path']).read_bytes()
+             for row in gateway_source_candidates()['sources']}
+    target = dict(gateway_image=IMAGE_REFERENCE, version=version)
+    fixed = {row['path'] for row in gateway_source_candidates(**target)['sources']}
+    assert set(local) - fixed == {
+        'serving_runtime/common/request_ids.py',
+        'serving_runtime/gateway/request_validation.py',
+        'serving_runtime/gateway/request_delivery.py',
+        'serving_runtime/gateway/request_types.py',
+    }
+    with pytest.raises(ValueError, match='SOURCE_SET_INVALID'):
+        gateway_source_preflight(local, **target)
+    with pytest.raises(ValueError, match='BYTES_MISMATCH'):
+        gateway_source_preflight({name: local[name] for name in fixed}, **target)

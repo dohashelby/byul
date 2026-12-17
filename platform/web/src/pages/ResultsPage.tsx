@@ -1,3 +1,4 @@
+import { ReportDeployment } from "./ReportDeployment";
 import { formatLocal } from "../lib/time";
 import { useState } from "react";
 import { ReportConsole } from "../components/spatial/UpdateConsole";
@@ -20,13 +21,13 @@ export function ResultsPage() {
   const list = useResults();
   const [params, patch] = useParams();
   return (
-    <div className="page">
+    <div className="page" style={{ "--panel-w": "min(96vw, clamp(660px, 43vw, 860px))" } as React.CSSProperties}>
       <Query q={list}>
         {(data) => {
           if (data.items.length === 0)
             return (
               <>
-                <PageHead title="격리 검증 결과" />
+                <PageHead title="보안 검증 결과" />
                 <div className="card">
                   <StateView kind={data.invalid.length ? "invalid" : "empty"} detail="검증 보고서가 없습니다." />
                 </div>
@@ -42,18 +43,18 @@ export function ResultsPage() {
           const reportId = requestedId ?? current?.report_ref.id ?? null;
           return (
             <>
-              <PageHead title="격리 검증 결과">
+              <PageHead title="보안 검증 결과">
                 {mode.toggle}
                 <label className="row small">
                   <span className="muted">보고서</span>
-                  <select className="select" value={current ? reportSearch(current.report_ref) : ""} onChange={(e) => {
+                  <select className="select" title={current && `${current.report_ref.id} · SHA-256 ${current.report_ref.sha256}`} value={current ? reportSearch(current.report_ref) : ""} onChange={(e) => {
                     const chosen = new URLSearchParams(e.target.value);
-                    patch({ report: chosen.get("report"), revision: chosen.get("revision"), sha256: chosen.get("sha256"), sel: null });
+                    patch({ report: chosen.get("report"), revision: chosen.get("revision"), sha256: chosen.get("sha256"), sel: null, apply: null });
                   }}>
                     {!current && <option value="" disabled>선택한 보고서 없음</option>}
                     {data.items.map((r) => (
                       <option title={r.report_ref.id} key={reportSearch(r.report_ref)} value={reportSearch(r.report_ref)}>
-                        {formatLocal(r.created_at)} · {label(MODE, r.mode)} · {r.report_ref.id.length > 22 ? "…" + r.report_ref.id.slice(-16) : r.report_ref.id} 판본 {r.report_ref.revision} · {r.report_ref.sha256.slice(0, 8)}
+                        {label(MODE, r.mode)} · {formatLocal(r.created_at)} · Rev. {r.report_ref.revision} · {r.report_ref.id.slice(-8)}
                       </option>
                     ))}
                   </select>
@@ -74,9 +75,10 @@ function Report({ id, revision, sha256, selected, onSelect, spatial }: { spatial
   sha256: string | null; selected: string | null; onSelect: (id: string | null) => void }) {
   const [area,setArea] = useState("");
   const q = useResult(id, revision, sha256);
-  const overview = useOverview(null);
+  const overview = useOverview(null, spatial);
   return <Query q={q}>{(d) => <>
     {spatial && <ReportConsole overview={overview.data} overviewError={overview.isError} reference={d.item?.report_ref} report={d.report} area={area} setArea={setArea} onSelect={onSelect} />}
+    {d.item && <ReportDeployment report={d.item} candidate={d.deployment_candidate} />}
     <FullReport report={d.report} rawChecks={d.raw_checks} selected={selected} onSelect={onSelect} />
   </>}</Query>;
 }

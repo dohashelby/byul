@@ -229,6 +229,23 @@ def test_runtime_dashboard_web_fixture(tmp_path, monkeypatch):
     # response from masking a runtime or API drift.
     assert {"api": api, "viewer_metrics": metrics} == json.loads(WEB_FIXTURE.read_text())
 
+@pytest.mark.parametrize("action", ["read", "write"])
+def test_file_audit_detail_keeps_full_proof_in_export_only(contracts, action):
+    from byul_platform.sources.runtime_details import _dashboard_attribution
+    detail = json.loads(WEB_FIXTURE.read_text())["api"][f"/api/runtime/requests/{REQUEST_A}"]["detail"]
+    original = detail["tetragon_attribution"]
+    ev = next(row["attribution_evidence"] for row in original["entries"]
+              if row["attribution_evidence"]["tier"] == "plugin_matched")
+    match = dict(ev["plugin_match"], audit_event="byul.file." + action, access=action,
+                 target_sha256="a"*64, pod_uid="fixture-private", started_at=_time(1))
+    ev.update(plugin_match=match, plugin_matches=[match])
+    assert contracts.errors("runtime-request-detail", detail)
+    detail["tetragon_attribution"] = _dashboard_attribution(original)
+    assert not contracts.errors("runtime-request-detail", detail)
+    assert "fixture-private" not in json.dumps(detail) and "byul.file." + action in json.dumps(detail)
+    assert ev["plugin_match"]["target_sha256"] == "a"*64
+
+
 @pytest.mark.parametrize(("location", "field", "invalid", "rule"), [
     ("evidence", "unexpected", True, "Additional properties"),
     ("evidence", "tier", "sole", "is not one of"),

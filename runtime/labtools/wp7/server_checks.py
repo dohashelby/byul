@@ -261,7 +261,7 @@ class Live:
         args=self.command(['systemctl','--user','show','byul-observation-feed','-p','ExecStart'])
         require('--target-namespace serving-lab' in args,'NAMESPACE_ARGUMENT_MISSING')
         # Both templates inspected locally. Only the active vLLM unit is started this round.
-        for path in ['deploy/gpu-lab/host/byul-observation-feed.service','deploy/gpu-lab-sglang/byul-observation-feed.service']:
+        for path in ['lab/gpu-lab/host/byul-observation-feed.service','lab/gpu-lab-sglang/byul-observation-feed.service']:
             require('--target-namespace serving-lab' in (self.root/path).read_text(),'TEMPLATE_ARGUMENT_MISSING')
         from datetime import datetime,timezone
         for path in ['target-pods.json','hubble.heartbeat.json','tetragon.heartbeat.json']:

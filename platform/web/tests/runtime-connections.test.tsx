@@ -32,7 +32,7 @@ it("연결한 Lab 폴더가 비어 있으면 파일 없음으로 표시한다", 
     configured_path: "/srv/serving/observation/lab-reports" }, source: SOURCE } });
   renderAt("/runtime/enforce/lab", "/runtime/enforce/:sub", <RuntimeEnforcePage />);
   expect(await screen.findByText("lab 보고서 파일을 찾지 못했습니다.")).toBeTruthy();
-  expect(screen.queryByText(/lab 보고서가 설정되지 않았습니다/)).toBeNull();
+  expect(screen.queryByText(/Lab 보고서 미설정/)).toBeNull();
 });
 
 it("과거 Lab 결과의 회차·환경·시작/완료 시각과 현재 상태와의 구분을 표시한다", async () => {
@@ -47,7 +47,7 @@ it("과거 Lab 결과의 회차·환경·시작/완료 시각과 현재 상태�
   expect(screen.getByText("시작")).toBeTruthy();
   expect(screen.getByText("완료")).toBeTruthy();
   expect(screen.getAllByText(/2020/).length).toBe(2);
-  expect(screen.getByText(/현재 정책의 차단 상태를 보장하지 않습니다/)).toBeTruthy();
+  expect(screen.getByText(/시험 당시의 결과입니다. 현재 차단 여부는 별도로 확인하세요/)).toBeTruthy();
 });
 
 it.each(["within", "within configured period"])("정책 기간 결과 %s를 한글로 표시한다", async result => {
@@ -83,10 +83,10 @@ it("AWS Lab 사례 ID와 미확인 판정을 해당 회차 환경·시각과 함
   expect(screen.getByText("byul-aws-lab · serving-lab")).toBeTruthy();
   expect(screen.getByText("근거 부족·미확인")).toBeTruthy();
   expect(screen.getAllByText(/2020/).length).toBeGreaterThanOrEqual(2);
-  expect(screen.getByText(/현재 정책의 차단 상태를 보장하지 않습니다/)).toBeTruthy();
+  expect(screen.getByText(/시험 당시의 결과입니다. 현재 차단 여부는 별도로 확인하세요/)).toBeTruthy();
 });
 
-it.each([[0, "0"], [undefined, "관측 없음"], [3, "3"]])(
+it.each([[0, "0"], [undefined, "미수집"], [3, "3"]])(
   "감사 수집 카운터에서 vLLM의 %s와 KV 카운터를 구별한다", async (errors, display) => {
   const { RuntimeObservePage } = await import("../src/pages/runtime/RuntimeObservePage");
   const status = structuredClone(STATUS);
@@ -98,7 +98,7 @@ it.each([[0, "0"], [undefined, "관측 없음"], [3, "3"]])(
   mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
   renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
   expect(await screen.findByText(/KV 출처 표 누락 0 · 자원 누락 3/)).toBeTruthy();
-  expect(screen.getByText(/KV 훅 오류 2 · 설치 오류 관측 없음/)).toBeTruthy();
+  expect(screen.getByText(/KV 훅 오류 2 · 설치 오류 미수집/)).toBeTruthy();
   expect(screen.getByText(`vLLM 감사 훅 오류 ${display}`)).toBeTruthy();
   expect(screen.getByText(`SGLang 감사 훅 오류 ${errors ?? "미수집"}`)).toBeTruthy();
   expect(screen.getByText("engine_audit_health").closest("tr")?.textContent).toContain("누락된 감사 구간 7 · 보고 중인 작성자 1");
@@ -172,4 +172,71 @@ it("viewer 응답에서 상세 배열이 생략돼도 수집 상태를 연다", 
   } finally {
     __setAuthForTest({ status: "loading" });
   }
+});
+
+it("감사 상세 응답이 없으면 오류 없음과 구분한다", async () => {
+  const { RuntimeObservePage } = await import("../src/pages/runtime/RuntimeObservePage");
+  const status = structuredClone(STATUS);
+  status.collectors = [{ ...status.collectors[0], source: "engine_audit_health", detail: null }];
+  mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
+  renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
+  const row = (await screen.findByText("engine_audit_health")).closest("tr")!;
+  expect(screen.getByText("엔진 감사 상세 미수집").closest("details")).toBeNull();
+  expect(row.textContent).not.toContain("관측 없음");
+});
+
+it("이력 저장소 정보와 해시를 제외한 조회용 응답도 정책 화면에서 표시한다", async () => {
+  const viewer = Object.values(import.meta.glob("./fixtures/runtime-viewer-api.json", {
+    eager: true, import: "default",
+  }))[0] as Record<string, unknown>;
+  mockApi(viewer);
+  renderAt("/runtime/policy", "/runtime/policy", <RuntimePolicyPage />);
+  expect(await screen.findByText("저장 상태 미제공")).toBeTruthy();
+  expect(screen.getByText("읽기 완료")).toBeTruthy();
+  expect(screen.queryByText("저장 정상")).toBeNull();
+});
+
+it("shows the bundle and reported features independently of live deployment validation", async () => {
+  const status = structuredClone(STATUS);
+  Object.assign(status.policy, { bundle_id: "bundle-id-19", tested_combination: false,
+    feature_switches: { tools: true, structured_output: false, multimodal: false } });
+  mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
+  renderAt("/runtime/policy", "/runtime/policy", <RuntimePolicyPage />);
+  expect(await screen.findByText("bundle-id-19")).toBeTruthy();
+  expect(screen.getByText("사전 시험 대상 밖")).toBeTruthy();
+  expect(screen.getByText("허용")).toBeTruthy();
+  expect(screen.getAllByText("금지")).toHaveLength(2);
+});
+
+it.each([
+  [false, "무결성 확인 필요"],
+  [null, "무결성 미확인"],
+  [true, "무결성 일치"],
+] as const)("수집 성공과 별도로 파일 검사 결과 %s를 펼치지 않아도 표시한다", async (intact, label) => {
+  const { RuntimeObservePage } = await import("../src/pages/runtime/RuntimeObservePage");
+  const status = structuredClone(STATUS);
+  status.collectors = [{
+    ...status.collectors[0], source: "asset_integrity", state: "ok",
+    detail: {
+      kind: "asset_integrity", intact, total: 1, match: intact ? 1 : 0,
+      changed: intact === false ? 1 : 0, missing: 0, unreadable: 0, symlink: 0,
+      extra_files: null, extra_symlinks: null, walk_errors: null, limit: null,
+    },
+  }];
+  mockApi({ "/api/runtime/status": { item: status, source: SOURCE } });
+  renderAt("/runtime/observe/collectors", "/runtime/observe/:sub", <RuntimeObservePage />);
+  expect(await screen.findByText(label)).toBeTruthy();
+  expect(screen.getByText("수집 상태", { selector: "th" })).toBeTruthy();
+});
+
+it("Hubble 드롭만으로 정책 차단이나 Lab 통과를 표시하지 않는다", async () => {
+  const status = structuredClone(STATUS);
+  status.observations.real_hubble_dropped = 3;
+  mockApi({
+    "/api/runtime/status": { item: status, source: SOURCE },
+    "/api/runtime/lab-report": { item: { state: "not_configured", report: null }, source: SOURCE },
+  });
+  renderAt("/runtime/enforce/cilium", "/runtime/enforce/:sub", <RuntimeEnforcePage />);
+  expect(await screen.findByText("Hubble 드롭 3건 (모든 원인)")).toBeTruthy();
+  expect(screen.queryByText(/차단 근거 있음|L-02 통과/)).toBeNull();
 });

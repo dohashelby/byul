@@ -28,6 +28,8 @@ import threading
 import time
 from typing import Callable
 
+from serving_runtime.gateway.request_timing import current_request_timing, mark_request_timing
+
 
 ANONYMOUS_FLOW = "_anonymous"
 REFUSED_QUEUE_FULL = "fair_queue_full"
@@ -83,7 +85,9 @@ class FairSlotPool:
     # ConcurrencyLimiter-compatible surface -------------------------------
     def try_acquire(self) -> bool:
         with self._lock:
-            if self._in_flight >= self._limit or self._waiting:
+            granted = self._in_flight < self._limit and not self._waiting
+            self._record_slot_decision(granted)
+            if not granted:
                 return False
             self._in_flight += 1
             self._stats["granted_direct"] += 1
@@ -94,6 +98,7 @@ class FairSlotPool:
             if self._in_flight <= 0:
                 raise RuntimeError("in-flight request counter underflow")
             self._in_flight -= 1
+            mark_request_timing("gateway_slot_released")
             self._hand_off_locked()
 
     def status(self) -> dict[str, int]:
@@ -107,12 +112,14 @@ class FairSlotPool:
         reserve = max(0, int(estimated_cost))
         with self._lock:
             if self._in_flight < self._limit and not self._waiting:
+                self._record_slot_decision(True)
                 self._in_flight += 1
                 if reserve > 0:
                     self._counters[flow] = self._counters.get(flow, 0) + reserve
                 self._stats["granted_direct"] += 1
                 return True
             if not self.waits or self._waiting >= self._max_waiting:
+                self._record_slot_decision(False)
                 self._stats["refused_full"] += 1
                 return REFUSED_QUEUE_FULL if self.waits else False
             waiter = _Waiter(flow, estimated_cost=reserve)
@@ -129,8 +136,10 @@ class FairSlotPool:
         waiter.event.wait(self._wait_s)
         with self._lock:
             if waiter.granted:
+                mark_request_timing("gateway_slot_grant_observed")
                 self._stats["granted_after_wait"] += 1
                 return True
+            self._record_slot_decision(False)
             waiter.abandoned = True
             self._remove_waiter_locked(waiter)
             self._stats["refused_timeout"] += 1
@@ -174,6 +183,11 @@ class FairSlotPool:
             }
 
     # Internals -----------------------------------------------------------
+    def _record_slot_decision(self, granted: bool) -> None:
+        timing = current_request_timing.get()
+        if timing is not None:
+            timing.slot_decided(self._in_flight, self._limit, granted, waiting=self._waiting)
+
     def _hand_off_locked(self) -> None:
         while self._in_flight < self._limit and self._waiting:
             flow = min(self._queues, key=lambda name: (self._counters.get(name, 0), list(self._queues).index(name)))

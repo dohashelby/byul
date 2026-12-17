@@ -47,8 +47,10 @@ def trial(tmp_path,version='0.5.23',*,scope=None,identifier='REQ-08'):
                 assert decision.reason_code=='CODE_SELECTION_FIELD' and decision.rule_id=='request_code_selection'
                 assert decision.message==plan.fields[index]
             else:
-                assert decision.reason_code=='UNSUPPORTED_FIELD' and decision.rule_id is None
-                assert decision.message=='unsupported field(s): '+plan.fields[index].split('.')[0]
+                root=plan.fields[index].split('.')[0]
+                assert (decision.result,decision.http_status,decision.reason_code)==('INVALID',400,'UNSUPPORTED_FIELD')
+                assert decision.rule_id==('token_id_input' if root in {'input_ids','prompt_token_ids'} else None)
+                assert decision.message=='unsupported field(s): '+root
         else:assert decision.result=='ALLOWED'
         rid=f'{number:032x}'
         recorder.clear_context('POST '+plan.scope['path']);recorder.bind_context(state)
@@ -253,3 +255,42 @@ def test_explicit_saved_original_provider_factory_never_loads_source_authority_f
     assert draft.observations['reused_matrix_complete'].value is False
     config['sglang_owned_strict_reused_input']['path_capture']={'qualified':True}
     with pytest.raises(ValueError,match='CONFIGURATION_INVALID'):create(config)
+
+
+@pytest.mark.parametrize('case,wrong_rule',[
+    ('0-challenge',None),('1-challenge','input_validation'),('2-challenge','token_id_input'),
+])
+def test_reused_rule_must_match_rejected_root(case,wrong_rule,tmp_path):
+    plan,expected,originals,caps,pathcap=trial(tmp_path)
+    row=json.loads(originals[case])
+    assert row['decision']['rule_id']!=wrong_rule
+    row['decision']['rule_id']=wrong_rule
+    originals[case]=canonical_json(row)
+    caps[case]=replace(caps[case],journal_sha256=sha256_hex(originals[case]))
+    result=review_reused_trials(plan,originals,expected=expected,
+        verify_capture=lambda **kw:caps[kw['case_id']],path_capture=pathcap)
+    assert result['matrix_complete'] is False and result['reused_input_state']=='unknown'
+
+
+@pytest.mark.parametrize('catalog',[
+    'sglang_reuse_a_strict_gateway_sources.json',
+    'sglang_reuse_a_strict_gateway_fb20705b_sources.json',
+    'sglang_reuse_a_checkout_gateway_sources.json',
+])
+def test_token_rule_is_bound_to_exact_gateway_catalog_and_requires_explicit_key(tmp_path,catalog):
+    from guard_sglang.native_a import sglang_reuse_a_field_review as review
+    digest=sha256_hex((Path(review.__file__).parent/'assets'/catalog).read_bytes())
+    scope=dict(fixture('0.5.23')[0].scope,gateway_source_sha256=digest)
+    plan,expected,originals,caps,_=trial(tmp_path,scope=scope)
+    legacy=catalog!='sglang_reuse_a_checkout_gateway_sources.json'
+    for case in ('0-challenge','1-challenge'):
+        row=json.loads(originals[case])
+        for rule in (None,'token_id_input','other','missing'):
+            if rule=='missing':
+                del row['decision']['rule_id']
+            else:
+                row['decision']['rule_id']=rule
+            raw=canonical_json(row)
+            capture=replace(caps[case],journal_sha256=sha256_hex(raw))
+            result=review.review_field_case(plan,case,raw,expected=expected,capture=capture)
+            assert result['qualified'] is (rule==(None if legacy else 'token_id_input'))

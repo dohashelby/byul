@@ -14,7 +14,9 @@ import threading
 import time
 from typing import Any
 
+from serving_runtime.audit_plugin.batch_history import stage_scope_fields
 from serving_runtime.audit_plugin.context import (
+    current_frame,
     PLUGIN_VERSION,
     external_request_id as _external_request_id,
     gateway_request_id as _gateway_request_id,
@@ -134,12 +136,19 @@ class SyncStageSlotTable:
         return None
 
     def _encode_slot(self, record: dict[str, Any]) -> bytes:
+        frame = current_frame()
+        if frame and frame.stage_id is not None and frame.stage == record.get("stage"):
+            record.update(stage_id=frame.stage_id, parent_stage_id=frame.parent_stage_id)
+        record.update(stage_scope_fields())
         raw = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         if len(raw) >= SLOT_SIZE:
             slim = {
                 "schema_version": SLOT_SCHEMA_VERSION,
                 "record_kind": "sync_stage_slot",
                 "state": record.get("state"),
+                "scope": "truncated",
+                "batch_tick": record.get("batch_tick"),
+                "stage_id": record.get("stage_id"),
                 "seq": record.get("seq"),
                 "pod_uid": record.get("pod_uid"),
                 "container_name": record.get("container_name"),

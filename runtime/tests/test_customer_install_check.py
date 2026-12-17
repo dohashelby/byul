@@ -142,3 +142,60 @@ def test_fresh_previous_canary_does_not_pass_after_receipt_failure(tmp_path):
     receipts = EngineReceipts(path, context="fixture")
     assert receipts.lookup(request_id, None, now=now)["status"] == "observed"
     assert receipts.lookup(request_id, None, now=now, require_healthy=True)["status"] == "unavailable"
+
+
+def test_gpu_install_check_requires_fresh_gateway_data_from_the_current_engine(tmp_path):
+    script = CUSTOMER / "check_install.py"
+    spec = importlib.util.spec_from_file_location("customer_gpu_check", script)
+    health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(health)
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    directory = tmp_path / "gpu-status"
+    directory.mkdir()
+    snapshot = {
+        "schema_version": "runtime-gpu-status/1.0", "collected_at": now.isoformat(),
+        "state": "ok", "gpus": [{"index": 0, "name": "GPU fixture", "utilization_percent": 2,
+                                  "memory_used_mib": 6, "memory_total_mib": 16}],
+    }
+    path = directory / "gpu-state.json"
+    path.write_text(json.dumps(snapshot))
+    gateway = health.read_gpu_state(path, now=now)
+    provenance = {
+        "schema": "node-observation-relay-gpu-provenance/1.0", "node": "engine",
+        "received_at": now.isoformat(), "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+    }
+    provenance_path = directory / "gpu-state.relay.json"
+    provenance_path.write_text(json.dumps(provenance))
+    assert health.gpu_readiness(gateway, tmp_path, {"engine"}, now) == "ok"
+    assert health.gpu_readiness(gateway, tmp_path, {"replacement"}, now) == "RELAY_PROVENANCE"
+    assert health.gpu_readiness({**gateway, "gpus": []}, tmp_path, {"engine"}, now) == "EMPTY_SNAPSHOT"
+    assert health.gpu_readiness({**gateway, "state": "stale", "fresh": False}, tmp_path, {"engine"}, now) == "STALE"
+    provenance_path.write_text(json.dumps({**provenance, "sha256": "0" * 64}))
+    assert health.gpu_readiness(gateway, tmp_path, {"engine"}, now) == "RELAY_PROVENANCE"
+
+
+def test_install_wait_rejects_late_success_but_keeps_single_check(monkeypatch, tmp_path, capsys):
+    script = CUSTOMER / "check_install.py"
+    spec = importlib.util.spec_from_file_location("customer_health", script)
+    health = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(health)
+    token = tmp_path / "token"
+    token.write_text("test-only-token")
+    current = [0]
+
+    def check(*args):
+        current[0] += 1
+        return {"engine_receipts": True}
+
+    monkeypatch.setattr(health, "check", check)
+    monkeypatch.setattr(health.time, "monotonic", lambda: current[0])
+    for wait in (0, 2, 1):
+        monkeypatch.setattr(sys, "argv", [str(script), "--gateway-token-file", str(token),
+                            "--context", "fixture", "--relay-state", str(tmp_path / "relay"),
+                            "--receipt-request-id", "c" * 32, "--wait-seconds", str(wait)])
+        assert health.main() == int(wait == 1)
+        result = json.loads(capsys.readouterr().out)
+        if wait == 1:
+            assert result["code"] == "GATEWAY_CHECK_TIMEOUT"
+        else:
+            assert result == {"engine_receipts": True}

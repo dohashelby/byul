@@ -22,13 +22,19 @@ from serving_runtime.target.launch_settings import REVIEWED_IMAGES, comparison_r
 from test_field_switches import load, validate
 
 
-DEPLOY = Path(__file__).resolve().parents[1] / "deploy"
-MA_DEPLOY = DEPLOY / "multimodal"
+RUNTIME = Path(__file__).resolve().parents[1]
+MA_DEPLOY = RUNTIME / "deploy" / "multimodal"
 
 
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR2sAAAAASUVORK5CYII="
 )
+
+
+def complete_images():
+    import json
+    fixtures = json.loads((Path(__file__).parent / "fixtures/valid-images.json").read_text())
+    return [(mime, base64.b64decode(value)) for mime, value in fixtures.items()]
 
 
 def data_uri(image=PNG, mime="png"):
@@ -59,7 +65,10 @@ class MultimodalFieldsTests(unittest.TestCase):
             ("webp", bytes.fromhex("52494646 16000000 57454250 56503858 0a000000 00000000000000000000")),
         ]
         policy = load(profile="multimodal")
-        for mime, image in cases:
+        for mime, image in cases[1:]:
+            result = validate(policy, messages=messages(data_uri(image, mime)))
+            self.assertEqual(result.reason_code, "IMAGE_CONTAINER_INVALID")
+        for mime, image in complete_images():
             self.assertEqual(validate(policy, messages=messages(data_uri(image, mime))).result, "ALLOWED")
         for url, reason in (
             (data_uri(b"inert text"), "IMAGE_FORMAT_MISMATCH"),
@@ -203,7 +212,7 @@ class MultimodalFieldsTests(unittest.TestCase):
             self.assertEqual(states["launch_settings.limit_mm_per_prompt"], state)
 
     def test_multimodal_egress_is_explicitly_denied_for_engine_pods(self):
-        base = engine_egress(load_intent(DEPLOY / "gpu-lab/intent.aws-lab.json"))
+        base = engine_egress(load_intent(RUNTIME / "lab" / "gpu-lab" / "intent.aws-lab.json"))
         self.assertEqual(base["spec"]["egress"], [{}])
         policy = json.loads((MA_DEPLOY / "engine-egress.json").read_text())
         self.assertEqual(policy["kind"], "CiliumNetworkPolicy")

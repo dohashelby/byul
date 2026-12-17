@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from datetime import datetime, timedelta, timezone
 import hashlib
 import json
@@ -10,13 +11,20 @@ from pathlib import Path
 import re
 import time
 
+from serving_runtime.common.kube_context import add_cli_context
+from serving_runtime.common.observation_cli import (
+    add_poll_interval,
+    add_reader_group,
+    add_snapshot_output,
+    add_watch_mode,
+)
 from serving_runtime.enforcement.attribution import KERNEL_DATA, SCHEMA, qualified_direct_clock_sample
 from serving_runtime.enforcement.clock_history import history_path, read_clock_snapshot, retire_clock_snapshot
 from serving_runtime.enforcement.tetragon import comparable_spec
 from tools.tetragon_observation_io import atomic_json, run
 from tools.k8s_observation_feed import check_reader_group
 from tools.tetragon_clock_sample import NODE_CLOCK_COMMAND, make_clock_sample, read_bracket
-from tools.tetragon_node_scope import node_readiness
+from tools.tetragon_node_scope import node_readiness, sensor_container
 
 # The process list is restricted by Kubernetes container IDs before any exe
 # metadata is read. Only argv0 and PATH are used locally to verify an alias;
@@ -205,12 +213,12 @@ class IdentityCollector:
                 "exec",
                 agent,
                 "-c",
-                "tetragon",
+                sensor_container(),
                 "--",
                 "sh",
                 "-c",
                 NODE_CLOCK_COMMAND,
-                namespace="kube-system",
+                namespace=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
                 timeout=2,
             )
         )
@@ -311,33 +319,29 @@ class IdentityCollector:
             pods = json.loads(self.kube("get", "pods", "-l", self.selector, "-o", "json"))["items"]
             stage = "tetragon_agents"
             agents = json.loads(
-                self.kube("get", "pods", "-l", "app.kubernetes.io/name=tetragon", "-o", "json", namespace="kube-system")
+                self.kube("get", "pods", "-l", os.environ.get("BYUL_TETRAGON_SELECTOR", "app.kubernetes.io/name=tetragon"), "-o", "json", namespace=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"))
             )["items"]
             by_node = {}
             agent_uids = {}
             stage = "scoped_policies"
             policies = json.loads(self.kube("get", "tracingpoliciesnamespaced", "-o", "json"))["items"]
             label_keys = {k for p in policies for k in p.get("spec", {}).get("podSelector", {}).get("matchLabels", {})}
+            # Legacy combined selectors also include ancillary proof Pods.
+            # Equality selectors already scope all returned Pods to the engine.
+            combined = self.selector.startswith("app in (serving-engine,")
             engine_nodes = {
                 pod.get("spec", {}).get("nodeName") for pod in pods
                 if not pod.get("metadata", {}).get("deletionTimestamp")
-                and pod.get("metadata", {}).get("labels", {}).get("app") == "serving-engine"
+                and (not combined or pod.get("metadata", {}).get("labels", {}).get("app") == "serving-engine")
                 and pod.get("status", {}).get("phase") not in {"Succeeded", "Failed"}
                 and pod.get("spec", {}).get("nodeName")
             }
-            if "serving-engine" not in self.selector:
-                engine_nodes = {
-                    pod.get("spec", {}).get("nodeName") for pod in pods
-                    if not pod.get("metadata", {}).get("deletionTimestamp")
-                    and pod.get("status", {}).get("phase") not in {"Succeeded", "Failed"}
-                    and pod.get("spec", {}).get("nodeName")
-                }
             stage = "agent_coverage"
             for agent in agents:
                 if agent["metadata"].get("deletionTimestamp"):
                     continue
                 state = next(
-                    (s for s in agent.get("status", {}).get("containerStatuses", []) if s.get("name") == "tetragon"), {}
+                    (s for s in agent.get("status", {}).get("containerStatuses", []) if s.get("name") == sensor_container()), {}
                 )
                 node = agent["spec"]["nodeName"]
                 reason = (
@@ -412,14 +416,14 @@ class IdentityCollector:
                     "exec",
                     by_node[node],
                     "-c",
-                    "tetragon",
+                    sensor_container(),
                     "--",
                     "sh",
                     "-c",
                     PROC_SCAN,
                     "byul-proc-scan",
                     *sorted(cids),
-                    namespace="kube-system",
+                    namespace=os.environ.get("BYUL_SENSOR_NAMESPACE", "kube-system"),
                 )
                 if first is not None:
                     sample = make_clock_sample(
@@ -467,6 +471,11 @@ class IdentityCollector:
                 result["records"].extend(node_records)
                 coverage["sampled_container_count"] = len(sampled_containers)
                 coverage["process_count"] = len(node_records)
+            # Keep the collected coverage diagnostics on failure. An engine
+            # waiting for its first container also requires an agent.
+            if engine_nodes - by_node.keys():
+                stage = "agent_coverage"
+                raise ValueError("engine node has no Tetragon agent")
             if gateway is not None and self._gateway_binding(by_node) == gateway:
                 clock_samples = self._retain_clock_samples(clock_samples, gateway, agent_uids)
             else:
@@ -517,13 +526,12 @@ class IdentityCollector:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--context", required=True)
-    parser.add_argument("--namespace", required=True)
+    add_cli_context(parser, namespace=True)
     parser.add_argument("--selector", required=True)
-    parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--watch", action="store_true")
-    parser.add_argument("--reader-group", type=int)
-    parser.add_argument("--interval", type=float, default=5)
+    add_snapshot_output(parser)
+    add_watch_mode(parser)
+    add_reader_group(parser)
+    add_poll_interval(parser)
     parser.add_argument("--clock-gateway-selector", help="label selector matching the single ready Gateway Pod")
     parser.add_argument("--clock-gateway-pod", help="Gateway Pod on this Linux host, in --namespace")
     parser.add_argument("--clock-gateway-session-id", help="current Gateway observation_session_id")

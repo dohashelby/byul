@@ -446,14 +446,18 @@ def wait_engine(target: dict, cprobe: ContainerProbe, alive) -> None:
     url = f"{target['engine']['trusted_url']}/health"
     end = time.monotonic() + float(deadline)
     last = None
-    while time.monotonic() < end:
-        (res,) = cprobe(net, [{"id": "ready", "method": "GET", "url": url}], 2.0)
+    while (remaining := end - time.monotonic()) > 0:
+        (res,) = cprobe(net, [{"id": "ready", "method": "GET", "url": url}], min(2.0, remaining))
         last = res.get("outcome")
+        if time.monotonic() >= end:
+            break
         if last == 200:
             return
         if alive is not None and not alive():
             raise RuntimeError(f"engine container exited before ready (last /health: {last})")
-        time.sleep(2)
+        remaining = end - time.monotonic()
+        if remaining > 0:
+            time.sleep(min(2.0, remaining))
     raise RuntimeError(f"engine not ready within {deadline}s (last /health: {last})")
 
 

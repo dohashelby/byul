@@ -59,7 +59,9 @@ it("counts API requests and events, retains the observation-scope notice, and op
   fireEvent.click(within(verdict.getByRole("list", { name: "귀속 요청" })).getByRole("link", { name: requestA }));
   expect(router.state.location.pathname).toBe("/runtime/requests");
   expect(new URLSearchParams(router.state.location.search).get("sel")).toBe(requestA);
-  expect(await screen.findByRole("region", { name: "Tetragon 요청 귀속" })).toBeTruthy();
+  // The route changes before the request detail query finishes on busy CI workers.
+  const detail = await screen.findByLabelText("Tetragon 요청 귀속", { selector: "section" }, { timeout: 3000 });
+  expect(screen.getByRole("region", { name: "Tetragon 요청 귀속" })).toBe(detail);
 });
 
 it("renders the four actual tiers in RequestDrawer and follows its event link", async () => {

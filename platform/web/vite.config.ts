@@ -37,6 +37,7 @@ export default defineConfig({
         codeSplitting: {
           includeDependenciesRecursively: false,
           groups: [
+            { name: "runtime-ui", test: /[\\/]pages[\\/]runtime[\\/](?:RuntimeCheckLinks\.(?:tsx|module\.css)|ui[\\/]RuntimeChrome\.tsx)$/ },
             { name: "runtime-views", test: /[\\/]pages[\\/]runtime[\\/][^\\/]+(?:Page|Drawer)\.tsx$/ },
             { name: "table-ui", test: /[\\/]components[\\/](?:DataTable|Pagination|Value|DetailPanel|UnknownTargetNotice)\.tsx$/ },
           ],

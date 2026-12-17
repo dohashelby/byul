@@ -21,7 +21,7 @@ const activity = {
   ],
 };
 
-afterEach(() => __setAuthForTest({ status: "loading" }));
+afterEach(() => { vi.unstubAllGlobals(); __setAuthForTest({ status: "loading" }); });
 
 describe("계정별 요청 사용량", () => {
   it("표본 없는 토큰과 측정값 0을 구분하고 30·60분을 전환한다", async () => {
@@ -53,4 +53,54 @@ describe("계정별 요청 사용량", () => {
     expect(screen.queryByLabelText("계정별 요청 사용량")).toBeNull();
     expect(calls).toHaveLength(0);
   });
+});
+
+it("선택 그룹 내려받기 전에 다시 인가하고 거부 시 저장하지 않는다", async () => {
+  role("evidence_exporter");
+  const calls = vi.fn().mockResolvedValueOnce(new Response(JSON.stringify(activity)))
+    .mockResolvedValueOnce(new Response("{}", { status: 403 }));
+  vi.stubGlobal("fetch", calls);
+  const createObjectURL = vi.fn();
+  vi.stubGlobal("URL", class extends URL { static createObjectURL = createObjectURL; });
+  renderAt("/", "*", <AccountActivityPanel />);
+  const group = await screen.findByLabelText("요청 당시 그룹");
+  expect(screen.queryByText("그룹 집계 내려받기")).toBeNull();
+  fireEvent.change(group, { target: { value: "" } });
+  expect(screen.queryByText("그룹 집계 내려받기")).toBeNull();
+  fireEvent.change(group, { target: { value: "team-a" } });
+  fireEvent.click(screen.getByText("그룹 집계 내려받기"));
+  expect(await screen.findByRole("alert")).toBeTruthy();
+  expect(calls).toHaveBeenCalledTimes(2);
+  expect(createObjectURL).not.toHaveBeenCalled();
+});
+
+it("부분 집계 파일에서 다른 그룹·추가 필드를 제외하고 미확인 토큰을 구분한다", async () => {
+  role("evidence_exporter");
+  const data = { ...activity, buckets: [
+    { ...activity.buckets[0], token_samples: 0, prompt_tokens: 0, extra: "private" },
+    { ...activity.buckets[0], group_id: "team-b" },
+  ] };
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(data))));
+  const create = vi.fn((_file: Blob | MediaSource) => "blob:activity");
+  vi.stubGlobal("URL", class extends URL { static createObjectURL = create; static revokeObjectURL = vi.fn(); });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  try {
+    renderAt("/", "*", <AccountActivityPanel />);
+    fireEvent.change(await screen.findByLabelText("요청 당시 그룹"), { target: { value: "team-a" } });
+    fireEvent.click(screen.getByText("그룹 집계 내려받기"));
+    await vi.waitFor(() => expect(click).toHaveBeenCalledOnce());
+    expect((click.mock.instances[0] as HTMLAnchorElement).download).toBe("group-activity-partial.json");
+    const blob = create.mock.calls[0][0] as Blob;
+    const json = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = reject;
+      reader.readAsText(blob);
+    });
+    expect(json).not.toMatch(/team-b|private/);
+    expect(JSON.parse(json)).toMatchObject({ truncated: true, group_id: "team-a",
+      buckets: [{ prompt_tokens: null, completion_tokens: null, missing_token_samples: 4 }] });
+  } finally {
+    click.mockRestore();
+  }
 });

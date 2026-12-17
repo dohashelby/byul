@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { ApiError, getJson } from "../../api/client";
@@ -70,6 +70,54 @@ function ActivityTrend({ activity, principal, metric }: {
   </ResponsiveContainer>;
 }
 
+function GroupDownload({ group, minutes }: { group: string; minutes: Minutes }) {
+  const button = useRef<HTMLButtonElement>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  async function download() {
+    setPending(true);
+    setError("");
+    try {
+      // Recheck the export role on the server instead of reusing a cached result.
+      const data = await getJson<Activity>(`/api/runtime/account-activity?minutes=${minutes}`);
+      if (!button.current) return;
+      const buckets = data.buckets.filter(row => row.group_id === group && row.principal_id)
+        .map(({ minute, principal_id, requests, allowed, denied, token_samples, prompt_tokens, completion_tokens }) => ({
+          minute, principal_id, requests, allowed, denied, token_samples,
+          prompt_tokens: token_samples ? prompt_tokens : null,
+          completion_tokens: token_samples ? completion_tokens : null,
+          missing_token_samples: allowed - token_samples,
+        }));
+      if (!buckets.length) {
+        setError("다시 조회한 기간에 선택 그룹의 기록이 없습니다.");
+        return;
+      }
+      const record = {
+        scope: "current_gateway_session", group_id: group, start_at: data.start_at, end_at: data.end_at,
+        truncated: data.truncated, buckets,
+      };
+      const url = URL.createObjectURL(new Blob([JSON.stringify(record)], { type: "application/json" }));
+      try {
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = data.truncated ? "group-activity-partial.json" : "group-activity.json";
+        link.click();
+      } finally {
+        setTimeout(URL.revokeObjectURL.bind(URL, url), 1000);
+      }
+    } catch {
+      setError("그룹 기록을 내려받을 수 없습니다. 권한과 연결 상태를 확인하세요.");
+    } finally {
+      setPending(false);
+    }
+  }
+  return <>
+    <button type="button" className="btn" ref={button} disabled={pending} onClick={download}>그룹 집계 내려받기</button>
+    <span className="small muted">선택한 그룹의 전체 계정을 다시 조회합니다. JSON에 계정 ID와 분 단위 사용량을 담고 일부 조회는 partial 파일명으로 표시합니다.</span>
+    {error && <p role="alert">{error}</p>}
+  </>;
+}
+
 function ExporterActivity({ viewer }: { viewer: string }) {
   const [minutes, setMinutes] = useState<Minutes>(60);
   const [metric, setMetric] = useState<"requests" | "tokens">("requests");
@@ -105,6 +153,7 @@ function ExporterActivity({ viewer }: { viewer: string }) {
         </select></label>
         {filtered.truncated && <p role="status">일부 기록만 조회했습니다. 표시 건수는 확인된 최소값입니다.</p>}
         {totals.length === 0 ? <p>{filtered.truncated ? "조회 범위에서 확인한 계정 기록이 없습니다." : "선택 기간의 기록이 없습니다."}</p> : <>
+          {group && group !== "*" && <GroupDownload key={`${group}/${minutes}`} group={group} minutes={minutes} />}
           <div style={{ overflowX: "auto" }}><table className={p.blockedTable}>
             <thead><tr><th>요청 인증 계정</th><th>전체</th><th>허용</th><th>거부</th><th>입력 토큰</th><th>출력 토큰</th><th>토큰 미확인</th></tr></thead>
             <tbody>{totals.map(row => <tr key={row.principal_id ?? ""}>

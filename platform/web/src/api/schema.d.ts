@@ -314,6 +314,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/runtime/kv-reuse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Kv Reuse */
+        get: operations["kv_reuse_api_runtime_kv_reuse_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/runtime/maintenance": {
         parameters: {
             query?: never;
@@ -1692,6 +1709,58 @@ export interface components {
             /** Raw */
             raw: unknown;
         };
+        /** KvProducer */
+        KvProducer: {
+            /** Department */
+            department: string | null;
+            /** Blocks */
+            blocks: number;
+        };
+        /** KvReuseItem */
+        KvReuseItem: {
+            /** Request Id */
+            request_id: string;
+            /**
+             * Recorded At
+             * Format: date-time
+             */
+            recorded_at: string;
+            /** Principal Id */
+            principal_id: string;
+            /** Cache Isolation Applied */
+            cache_isolation_applied: boolean | null;
+            /** Same Principal Blocks */
+            same_principal_blocks: number | null;
+            /** Cross Principal Blocks */
+            cross_principal_blocks: number | null;
+            /** Source Unknown Blocks */
+            source_unknown_blocks: number | null;
+            /** Reason */
+            reason: string | null;
+            /** Department */
+            department: string | null;
+            /** Producers */
+            producers: components["schemas"]["KvProducer"][];
+        };
+        /** KvReuseWindow */
+        KvReuseWindow: {
+            /**
+             * Since
+             * Format: date-time
+             */
+            since: string;
+            /**
+             * Until
+             * Format: date-time
+             */
+            until: string;
+            /** Truncated */
+            truncated: boolean;
+            /** Incomplete */
+            incomplete: boolean;
+            /** Items */
+            items: components["schemas"]["KvReuseItem"][];
+        };
         /** LabReportResponse */
         LabReportResponse: {
             /** Item */
@@ -2561,6 +2630,10 @@ export interface components {
          *     지연시간·토큰 수·비용은 runtime이 기록하지 않으므로 필드가 없다.
          */
         RequestRow: {
+            /** Principal Id */
+            principal_id?: string | null;
+            /** Department */
+            department?: string | null;
             /** Event Id */
             event_id: string;
             /** Request Id */
@@ -5598,7 +5671,9 @@ export interface operations {
     };
     requests_api_runtime_requests_get: {
         parameters: {
-            query?: never;
+            query?: {
+                identities?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -5612,6 +5687,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RequestList"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -5938,6 +6022,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AccountActivity"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kv_reuse_api_runtime_kv_reuse_get: {
+        parameters: {
+            query?: {
+                minutes?: "30" | "60";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["KvReuseWindow"];
                 };
             };
             /** @description Validation Error */

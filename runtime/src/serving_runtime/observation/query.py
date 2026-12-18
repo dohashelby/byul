@@ -6,7 +6,8 @@ from serving_runtime.common.response_evidence import safe_response_evidence
 
 from serving_runtime.common.clock import utc_now as _utc_now
 from serving_runtime.common.request_ids import validated_sglang_response_rid
-from serving_runtime.observation.kv_reuse import kv_reuse_evidence
+from serving_runtime.observation.kv_window import kv_window
+from serving_runtime.observation.kv_reuse import _AUTH_ID, _group_id, kv_reuse_evidence
 from serving_runtime.observation.native_receipts import termination_observation
 from serving_runtime.observation.request_attribution import (
     direct_backend_pod,
@@ -61,6 +62,9 @@ class QueryService:
         self._native_receipt_lookup = native_receipt_lookup
         self._native_receipt_restore = native_receipt_restore
         self._observation_store = observation_store
+
+    def kv_reuse_window(self, minutes: int):
+        return kv_window(self._gateway_store, self._engine_audit_path, minutes)
 
     @staticmethod
     def _group(records: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
@@ -206,8 +210,8 @@ class QueryService:
     def _matching_records(store, request_id):
         return store.read_matching_request(request_id)
 
-    def dashboard_requests(self):
-        """Only project public fields from the bounded dashboard snapshot."""
+    def dashboard_requests(self, *, include_identity=False):
+        """Only an export-authorized route may request authenticated final identities."""
         from .incident_summary import request_view_summary
 
         def project(row, response):
@@ -220,6 +224,11 @@ class QueryService:
             public = request_view_summary(view)
             # The bounded projection does not attest stream-phase continuity.
             public.pop("unobserved_audit_phases", None)
+            auth = row.get("auth")
+            if include_identity and row.get("phase") == "final" and isinstance(auth, dict):
+                principal = auth.get("principal_id")
+                if auth.get("state") == "authenticated" and isinstance(principal, str) and _AUTH_ID.fullmatch(principal):
+                    public.update(principal_id=principal, group_id=_group_id(row))
             return public
 
         data = dashboard_summary(self._gateway_store, _FINAL_RESULTS, project=project)

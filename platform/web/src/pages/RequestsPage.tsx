@@ -7,6 +7,7 @@ import runtimeUi from "./runtime/ui/runtime-ui.module.css";
 import { RuntimeQuery as Query } from "./runtime/ui/RuntimeChrome";
 import { UnknownTargetNotice, unknownTargetCount } from "../components/UnknownTargetNotice";
 import { useMemo, useState, type FormEvent } from "react";
+import { useAuth } from "../api/auth";
 import { useRequests, useRuntimeStatus } from "../api/hooks";
 import type { RequestRow } from "../api/types";
 import { Badge } from "./runtime/ui/RuntimeIndicator";
@@ -55,6 +56,8 @@ function columns(sessionId: string | null | undefined): Column<RequestRow>[] {
       ),
       sort: (r) => r.request_id,
     },
+    { id: "principal_id", header: "사용자 ID", cell: r => r.principal_id ?? "미확인", sort: r => r.principal_id },
+    { id: "department", header: "부서", cell: r => r.department ?? "미확인", sort: r => r.department },
     { id: "scope", header: "환경·실행", cell: (r) => <ScopeBadges environment={r.environment} runId={r.run_id} />, sort: (r) => r.environment, hidden: true },
     {
       id: "model",
@@ -98,7 +101,15 @@ export function filterRequests(rows: RequestRow[], f: Record<string, string | nu
 }
 
 export function RequestsPage() {
-  const q = useRequests();
+  const auth = useAuth();
+  const observer = auth.status === "signed_in" && auth.user.role === "evidence_exporter" ? auth.user.id : null;
+  return <Records key={JSON.stringify(observer)} observer={observer} />;
+}
+
+function Records({ observer }: { observer: string | null }) {
+  const q = useRequests(true, observer);
+  // Keep identity filters out of URLs and saved searches.
+  const [identity, setIdentity] = useState("");
   const status = useRuntimeStatus();
   const [params, patch] = useParams();
   const { range } = useGlobalFilters();
@@ -124,7 +135,10 @@ export function RequestsPage() {
     () => (q.data?.items ?? []).filter((r) => inRange(r.recorded_at, range) && matchesTarget(r.target_ref, env, targetRef)),
     [q.data, range, env, targetRef],
   );
-  const rows = filterRequests(all, filters);
+  const canSearchIdentity = observer !== null && q.data?.items.some(r => r.principal_id || r.department);
+  const needle = canSearchIdentity ? identity.trim().toLowerCase() : "";
+  const rows = filterRequests(all, filters).filter(r => !needle ||
+    [r.principal_id, r.department].some(v => v?.toLowerCase().includes(needle)));
   const keys = REQUEST_SERIES.map(s => s.key);
   const trend = bucketize(rows, r => r.recorded_at, r => r.outcome as RequestKey, keys, range);
   const models = counts(rows, r => r.model ?? "").slice(0, 5);
@@ -189,6 +203,9 @@ export function RequestsPage() {
                 onChange={(e) => patch({ q: e.target.value || null })}
                 aria-label="검색"
               />
+              {canSearchIdentity && <input type="search" className="input" autoComplete="off"
+                placeholder="사용자 ID 또는 부서 검색" aria-label="사용자 ID 또는 부서 검색"
+                value={identity} onChange={e => { setIdentity(e.target.value); patch({ page: null }); }} />}
               <details>
                 <summary>추가 필터</summary>
                 <FilterBar>
@@ -211,8 +228,8 @@ export function RequestsPage() {
               )}
                 </FilterBar>
               </details>
-              {FILTER_KEYS.some((k) => filters[k]) && (
-                <button className="btn btn-small btn-ghost" type="button" onClick={() => patch(Object.fromEntries(FILTER_KEYS.map((k) => [k, null])))}>
+              {(needle || FILTER_KEYS.some((k) => filters[k])) && (
+                <button className="btn btn-small btn-ghost" type="button" onClick={() => { setIdentity(""); patch(Object.fromEntries(FILTER_KEYS.map((k) => [k, null]))); }}>
                   필터 지우기
                 </button>
               )}
@@ -249,6 +266,7 @@ export function RequestsPage() {
               <div className={`${runtimeUi.tableFrame} ${runtimeUi.panelTable}`}>
               <DataTable
                 columns={columns(status.data?.item?.observation_session_id).filter((column) => {
+                  if (column.id === "principal_id" || column.id === "department") return !!canSearchIdentity;
                   const optional: Record<string, keyof RequestRow> = {
                     model: "model", max_tokens: "max_tokens", http_status: "http_status", engine_http_status: "engine_http_status",
                     backend_kind: "backend_kind", data_origin: "data_origin", reason_code: "reason_code",
@@ -262,7 +280,7 @@ export function RequestsPage() {
                 selectedKey={selected}
                 initialSort={{ id: "recorded_at", dir: "desc" }}
                 storageKey="requests-v3"
-                empty={<p className="muted" style={{ margin: 0, padding: "24px 0", textAlign: "center" }}>{filters.outcome ? `${REQUEST_RESULT[filters.outcome]?.label ?? filters.outcome} 요청 기록 없음. 필터와 기간을 확인하세요.` : FILTER_KEYS.some(k => filters[k]) ? "조건에 맞는 요청이 없습니다. 검색어나 필터를 변경하세요." : "요청 기록 없음. 수집 상태와 기간을 확인하세요."}</p>}
+                empty={<p className="muted" style={{ margin: 0, padding: "24px 0", textAlign: "center" }}>{filters.outcome ? `${REQUEST_RESULT[filters.outcome]?.label ?? filters.outcome} 요청 기록 없음. 필터와 기간을 확인하세요.` : needle || FILTER_KEYS.some(k => filters[k]) ? "조건에 맞는 요청이 없습니다. 검색어나 필터를 변경하세요." : "요청 기록 없음. 수집 상태와 기간을 확인하세요."}</p>}
               />
               </div>
             </Panel>

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,6 +31,26 @@ def _paths(name: str) -> list[Path]:
     return [Path(p).expanduser() for p in value.split(os.pathsep) if p.strip()] if value else []
 
 
+def _departments() -> dict[str, str]:
+    """Map authenticated Gateway group IDs to operator-configured labels."""
+    def unique(pairs):
+        if len(dict(pairs)) != len(pairs):
+            raise ValueError("duplicate department key")
+        return dict(pairs)
+
+    try:
+        mapping = json.loads(os.environ.get("BYUL_RUNTIME_DEPARTMENTS", "{}"), object_pairs_hook=unique)
+        if isinstance(mapping, dict) and all(
+            re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", k)
+            and isinstance(v, str) and v.strip() == v and v.isprintable() and 1 <= len(v) <= 80
+            for k, v in mapping.items()
+        ):
+            return mapping
+    except ValueError:
+        pass
+    raise ValueError("invalid BYUL_RUNTIME_DEPARTMENTS")
+
+
 @dataclass(frozen=True)
 class Settings:
     contracts_dir: Path = DEFAULT_CONTRACTS_DIR
@@ -39,6 +61,7 @@ class Settings:
     maintenance_dir: Path | None = None
     notify_dir: Path | None = None
     retention_file: Path | None = None
+    runtime_departments: dict[str, str] = field(default_factory=dict, repr=False)
     runtime_auth_file: Path | None = None
     runtime_query_timeout_s: float = 5.0
     runtime_base_url: str | None = None
@@ -118,6 +141,7 @@ class Settings:
             maintenance_dir=_path("BYUL_MAINTENANCE_DIR"),
             notify_dir=_path("BYUL_NOTIFY_DIR"),
             retention_file=_path("BYUL_RETENTION_FILE"),
+            runtime_departments=_departments(),
             runtime_auth_file=_path("BYUL_RUNTIME_AUTH_FILE"),
             runtime_query_timeout_s=float(os.environ.get("BYUL_RUNTIME_QUERY_TIMEOUT_S", "5")),
             runtime_base_url=os.environ.get("RUNTIME_BASE_URL", "").strip() or None,

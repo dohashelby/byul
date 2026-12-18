@@ -1,13 +1,23 @@
 """Project vLLM cache hits into counts without exporting block or source identifiers."""
 
 import re
+from collections import Counter
 
 from serving_runtime.observation.kv_journal import read_kv_request_records
 
 from serving_runtime.enforcement.attribution import timestamp
+from serving_runtime.observation.audit_health import AUDIT_SPAN_LOSS_KIND
 from serving_runtime.observation.engine_receipts import REQUEST_ID
 from serving_runtime.observation.request_attribution import direct_backend_pod
 from serving_runtime.observation.window_reader import read_engine_audit_window
+
+
+_AUTH_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
+
+
+def _group_id(final):
+    group = final["auth"].get("group_id")
+    return group if isinstance(group, str) and _AUTH_ID.fullmatch(group) else None
 
 
 def _identity(final):
@@ -66,7 +76,7 @@ def _unavailable(reason):
     return {"kv_prefix_reuse_reason": reason}
 
 
-def _counts(path, gateway, records):
+def _counts(path, gateway, records, *, batch=None):
     finals = [row for row in records if row.get("phase") == "final"]
     starts = [row for row in records if row.get("phase") == "started"]
     if len(finals) != 1 or len(starts) != 1:
@@ -81,13 +91,19 @@ def _counts(path, gateway, records):
     if not _consistent_start(starts[0], final):
         return _unavailable("request_context_unverified")
     # Reuse the indexed, bounded audit reader budget used by incident queries.
-    rows, coverage = read_engine_audit_window(
-        path, start_dt=start, end_dt=end,
-        row_filter=lambda row: row.get("record_kind") == "kv_prefix_reuse" and row.get("request_id") == rid,
-    )
+    if batch is None:
+        rows, coverage = read_engine_audit_window(
+            path, start_dt=start, end_dt=end,
+            row_filter=lambda row: row.get("record_kind") == AUDIT_SPAN_LOSS_KIND or (
+                row.get("record_kind") == "kv_prefix_reuse" and row.get("request_id") == rid
+            ),
+        )
+    else:
+        rows, coverage, snapshot = batch
     if any(coverage.get(k) for k in ("truncated", "corrupt_lines", "read_errors", "relay_gap_overlap",
                                     "dropped_span_reports")):
         return _unavailable("audit_window_incomplete")
+    rows = [r for r in rows if r.get("record_kind") != AUDIT_SPAN_LOSS_KIND]
     if not rows:
         return _unavailable("audit_record_missing")
     if len(rows) != 1:
@@ -113,7 +129,9 @@ def _counts(path, gateway, records):
         sources.append(source if isinstance(source, str) and REQUEST_ID.fullmatch(source) and source != rid else None)
     # Verify the consumer and all producers in one pass, including duplicate
     # finals outside the ordinary request-detail tail.
-    grouped = read_kv_request_records(gateway, (set(sources) - {None}) | {rid})
+    ids = (set(sources) - {None}) | {rid}
+    grouped = (read_kv_request_records(gateway, ids) if batch is None
+               else {key: snapshot[key] for key in ids if key in snapshot})
     if grouped is None:
         return _unavailable("request_window_incomplete")
     consumer = grouped.get(rid, [])
@@ -134,6 +152,13 @@ def _counts(path, gateway, records):
         "same_principal_blocks": same, "cross_principal_blocks": len(hits) - same - unknown,
         "source_unknown_blocks": unknown,
     }}
+    if batch is not None:
+        groups = {
+            key: _group_id(next(item for item in grouped[key] if item["phase"] == "final"))
+            for key in principals if principals[key] != identity[2]
+        }
+        counts = Counter(groups[key] for key in sources if key in groups)
+        result["producers"] = [{"group_id": key, "blocks": count} for key, count in counts.items()]
     if unknown:
         result.update(_unavailable("producer_unverified"))
     return result

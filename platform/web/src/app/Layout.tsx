@@ -15,7 +15,7 @@ import { carry, useGlobalFilters, useParams } from "../lib/url";
 import { AREAS, areaFor, isDashboardPath, matchesNavPath, titleFor, type AreaKey } from "./nav";
 import { logout, ROLE_NAMES, useAuth } from "../api/auth";
 import {
-  Users, Activity, Archive, Ban, Bell, BookOpenCheck, Boxes, ChartNoAxesCombined,
+  Database, Users, Activity, Archive, Ban, Bell, BookOpenCheck, Boxes, ChartNoAxesCombined,
   ChevronRight, CirclePlay, ClipboardCheck, CloudCog, Cpu, FileCheck2, FileSearch,
   FolderSync, History, Layers3, ListFilter, Network, PanelLeft, Radar, Server, Settings2,
   ShieldCheck, Waypoints, type LucideIcon,
@@ -29,6 +29,7 @@ const navIcons: Record<string, LucideIcon> = {
   "/update/results": FileCheck2,
   "/runtime/overview": ChartNoAxesCombined,
   "/runtime/requests": ListFilter,
+  "/runtime/kv-reuse": Database,
   "/runtime/blocked": Ban,
   "/runtime/policy": ShieldCheck,
   "/runtime/target": Cpu,
@@ -188,7 +189,8 @@ function Sidebar({ areaKey }: { areaKey: AreaKey }) {
           {current.groups.map((g) => (
             <div key={g.title} className={l.group}>
               <span className={l.groupTitle}>{g.title}</span>
-              {g.items.filter(i => (!i.requiresLab || showLab) && (i.path !== "/runtime/access" || admin)).map((i) => {
+              {g.items.filter(i => (!i.requiresLab || showLab) && (i.path !== "/runtime/access" || admin)
+                && (i.path !== "/runtime/kv-reuse" || (auth.status === "signed_in" && auth.user.role === "evidence_exporter"))).map((i) => {
                 const active = matchesNavPath(activePath, i.path);
                 const badge = badgeOf(i.badge);
                 const Icon = navIcons[i.path];
@@ -239,7 +241,7 @@ function Pagebar({ areaKey }: { areaKey: AreaKey }) {
         <ChevronRight className={l.contextDivider} size={15} aria-hidden />
         {isDashboard || editing ? <span className={l.title}>{title}</span> : <h1 className={l.title}>{title}</h1>}
       </div>
-      {areaKey === "runtime" && <div className={l.filters} aria-label="표시 범위">
+      {areaKey === "runtime" && !matchesNavPath(pathname, "/runtime/kv-reuse") && <div className={l.filters} aria-label="표시 범위">
         <label className={`${l.chip} ${period !== "all" ? l.chipActive : ""}`}>
           <span className={l.chipKey}>기간</span>
           <select

@@ -42,6 +42,7 @@ export const AREAS: Area[] = [
         items: [
           { path: "/runtime/overview", badge: "overview", label: "현황", description: "요청 판정과 관측 사건을 통합 조회" },
           { path: "/runtime/requests", badge: "requests", label: "요청" },
+          { path: "/runtime/kv-reuse", label: "KV 캐시 격리" },
           { path: "/runtime/blocked", label: "차단 내역", description: "엔진 미전달 요청·네트워크 차단·파일 차단 시도" },
           { path: "/runtime/policy", badge: "policy", label: "적용 정책", description: "Gateway가 요청에 적용하는 정책" },
           { path: "/runtime/target", badge: "target", label: "대상 엔진", description: "등록·검증된 추론 엔진" },

@@ -12,6 +12,7 @@ import { Layout } from "./Layout";
 const RuntimeOperationsPage = lazy(() => import("../pages/RuntimeOperations").then((m) => ({ default: m.RuntimeOperationsPage })));
 const EventsPage = lazy(() => import("../pages/EventsPage").then((m) => ({ default: m.EventsPage })));
 const EvidencePage = lazy(() => import("../pages/EvidencePage").then((m) => ({ default: m.EvidencePage })));
+const KvReusePage = lazy(() => import("../pages/runtime/KvReusePage"));
 const RequestsPage = lazy(() => import("../pages/RequestsPage").then((m) => ({ default: m.RequestsPage })));
 const BlockedPage = lazy(() => import("../pages/BlockedPage").then((m) => ({ default: m.BlockedPage })));
 const RevalidationPage = lazy(() => import("../pages/RevalidationPage").then((m) => ({ default: m.RevalidationPage })));
@@ -50,6 +51,7 @@ export const routes: RouteObject[] = [
       { path: "runtime/alerts", element: <AlertsPage /> },
       { path: "runtime/observe/phases", element: <PhaseTimelinePage /> },
       { path: "runtime/operations", element: <RuntimeOperationsPage /> },
+      { path: "runtime/kv-reuse", element: <KvReusePage /> },
       { path: "runtime/requests", element: <RequestsPage /> },
       { path: "runtime/blocked", element: <BlockedPage /> },
       { path: "runtime/policy", element: <RuntimePolicyPage /> },

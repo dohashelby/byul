@@ -418,6 +418,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/phase-timeline",
             "/api/tetragon-status",
             "/api/gpu-status",
+            "/api/request-list/evidence",
+            "/api/kv-reuse/evidence",
             "/api/usage/evidence",
             "/api/route-rejections",
             "/v1/chat/completions",
@@ -545,7 +547,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _authorize_get(self, path):
         authorize = self.dependencies.authorize_read
-        if path in {"/api/usage/evidence", "/api/assets/evidence"} or (
+        if path in {"/api/request-list/evidence", "/api/kv-reuse/evidence", "/api/usage/evidence", "/api/assets/evidence"} or (
             path.endswith("/evidence") and path.startswith(("/api/requests/", "/api/observations", "/api/incidents/"))
         ):
             authorize = getattr(self.dependencies, "authorize_evidence_export", None)
@@ -635,6 +637,25 @@ class Handler(BaseHTTPRequestHandler):
             return
         if path == "/api/gpu-status":
             self._send_management('gpu-status', self.dependencies.gpu_status)
+            return
+        if path == "/api/request-list/evidence":
+            if parsed.query:
+                self._send_query_error(400, "INVALID_QUERY", "no parameters supported")
+                return
+            try:
+                page = self.dependencies.queries.dashboard_requests(include_identity=True)
+            except OSError:
+                self._send_query_error(503, "QUERY_UNAVAILABLE", "request journal is unavailable")
+                return
+            self._send_json(200, page, extra_headers={"Cache-Control": "no-store"})
+            return
+        if path == "/api/kv-reuse/evidence":
+            params = parse_qs(parsed.query, keep_blank_values=True)
+            if params not in ({"minutes": ["30"]}, {"minutes": ["60"]}):
+                self._send_query_error(400, "INVALID_QUERY", "minutes must be 30 or 60")
+            else:
+                payload = self.dependencies.queries.kv_reuse_window(int(params["minutes"][0]))
+                self._send_json(200, payload, extra_headers={"Cache-Control": "no-store"})
             return
         if path == "/api/usage/evidence":
             params = parse_qs(parsed.query, keep_blank_values=True)

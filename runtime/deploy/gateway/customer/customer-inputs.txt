@@ -44,6 +44,7 @@ platform/api/src/byul_platform/routes/route_audit.py
 platform/api/src/byul_platform/routes/runtime.py
 platform/api/src/byul_platform/routes/runtime_access.py
 platform/api/src/byul_platform/routes/runtime_activity.py
+platform/api/src/byul_platform/routes/runtime_kv.py
 platform/api/src/byul_platform/routes/runtime_maintenance.py
 platform/api/src/byul_platform/routes/runtime_node.py
 platform/api/src/byul_platform/routes/runtime_notifications.py
@@ -225,6 +226,7 @@ runtime/src/serving_runtime/observation/incident_window_inputs.py
 runtime/src/serving_runtime/observation/journal_segments.py
 runtime/src/serving_runtime/observation/kv_journal.py
 runtime/src/serving_runtime/observation/kv_reuse.py
+runtime/src/serving_runtime/observation/kv_window.py
 runtime/src/serving_runtime/observation/native_receipts.py
 runtime/src/serving_runtime/observation/observation_feed.py
 runtime/src/serving_runtime/observation/observation_time_index.py

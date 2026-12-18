@@ -293,11 +293,13 @@ def _kv_reuse(detail, final):
     return {"kv_prefix_reuse": counts}
 
 
+KV_REASONS = {'producer_unverified', 'request_context_unverified', 'request_records_ambiguous', 'audit_not_configured', 'audit_record_missing', 'audit_context_mismatch', 'audit_window_incomplete', 'audit_hits_invalid_or_clipped', 'audit_read_failed', 'request_window_incomplete', 'audit_records_ambiguous'}
+
+
 def _kv_reuse_reason(detail, final):
     reason = detail.get("kv_prefix_reuse_reason")
-    allowed = {'producer_unverified', 'request_context_unverified', 'request_records_ambiguous', 'audit_not_configured', 'audit_record_missing', 'audit_context_mismatch', 'audit_window_incomplete', 'audit_hits_invalid_or_clipped', 'audit_read_failed', 'request_window_incomplete', 'audit_records_ambiguous'}
     auth = _d(final.get("auth"))
-    if (isinstance(reason, str) and reason in allowed and detail.get("detail_level") != "summary"
+    if (isinstance(reason, str) and reason in KV_REASONS and detail.get("detail_level") != "summary"
             and detail.get("backend_kind") == final.get("backend_kind") == "vllm"
             and final.get("phase") == "final" and final.get("request_id") == detail.get("request_id")
             and auth.get("state") == "authenticated" and _local_id(auth.get("principal_id")) is not None):

@@ -30,6 +30,7 @@ from .runtime_events import (
     REVALIDATION_SCHEMA,
     STATUS_SCHEMA,
     _REQUEST_ID,
+    _local_id,
     _d,
     _int,
     _str_or_none,
@@ -415,10 +416,22 @@ class LiveRuntimeSource:
 
     def request_rows(self) -> EventBatch:
         """Read the summary projection without exporting raw audit records."""
+        return self._project_request_rows(self.client.get("/api/requests", {"dashboard": 1}))
+
+    def evidence_request_rows(self) -> EventBatch:
+        if self._evidence_client is None:
+            raise RuntimeUnauthorized("missing evidence client")
+        listed = self._evidence_client.get("/api/request-list/evidence")
+        return self._project_request_rows(listed, identities=True)
+
+    def _project_request_rows(self, listed, *, identities=False) -> EventBatch:
         limit = 4096
-        listed = self.client.get("/api/requests", {"dashboard": 1})
+        if identities and (not isinstance(listed, dict) or listed.get("detail_level") != "summary"
+                           or _d(listed.get("window")).get("max_requests") != 4096):
+            raise RuntimeInvalidResponse("invalid private request summary")
         # Older gateways ignore unknown parameters and return the default page.
         if isinstance(listed, dict) and listed.get("detail_level") == "summary" and "max_requests" not in _d(listed.get("window")):
+            identities = False
             limit = 1000
             listed = self.client.get("/api/requests", {"limit": limit})
         if not isinstance(listed, dict) or listed.get("detail_level") != "summary":
@@ -426,10 +439,17 @@ class LiveRuntimeSource:
         views = listed.get("requests")
         if not isinstance(views, list):
             raise RuntimeUnavailable("invalid request summary")
-        rows = [
-            gateway_summary_event(view)
-            for view in views[:limit] if isinstance(view, dict)
-        ]
+        rows = []
+        for view in views[:limit]:
+            if not isinstance(view, dict):
+                continue
+            event = gateway_summary_event(view)
+            principal = _local_id(view.get("principal_id")) if identities else None
+            if principal and event["scope"]["request_id"] and view.get("result") != "INCOMPLETE":
+                event["native"]["record"]["auth"] = {
+                    "principal_id": principal, "group_id": _local_id(view.get("group_id")),
+                }
+            rows.append(event)
         window = _d(listed.get("window"))
         cut = (len(rows) != len(views) or window.get("counts_lower_bound") is True
                or window.get("truncated", len(views) >= limit) is not False)

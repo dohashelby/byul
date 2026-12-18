@@ -106,12 +106,31 @@ def events(
 
 
 @router.get("/requests", response_model=RequestList)
-def requests(request: Request, state: AppState = Depends(get_state)) -> dict[str, Any]:
+def requests(request: Request, response: Response, state: AppState = Depends(get_state),
+             identities: bool = False) -> dict[str, Any]:
     read_rows = getattr(state.runtime, "request_rows", None)
-    batch = read_rows() if read_rows else state.runtime.events()
+    read_private = getattr(state.runtime, "evidence_request_rows", None)
+    response.headers["Cache-Control"] = "no-store"
+    private = identities and read_private and state.settings.evidence_export_configured and is_evidence_exporter(request)
+    try:
+        batch = read_private() if private else read_rows() if read_rows else state.runtime.events()
+    except (RuntimeNotFound, RuntimeUnauthorized):
+        if not private:
+            raise
+        private = False
+        batch = read_rows()
     gateway = [c for c in batch.candidates if not isinstance(c, dict) or c.get("source") in ("gateway", None)]
     valid, invalid = partition(state.contracts, "runtime-event", gateway)
-    rows = [request_row(e) for e in _sorted_events(valid) if e["source"] == "gateway"]
+    rows = []
+    for event in _sorted_events(valid):
+        if event["source"] != "gateway":
+            continue
+        row = request_row(event)
+        if private:
+            auth = event["native"]["record"].get("auth") or {}
+            row["principal_id"] = auth.get("principal_id")
+            row["department"] = state.settings.runtime_departments.get(auth.get("group_id"))
+        rows.append(row)
     if not is_evidence_exporter(request):
         rows = [{**row, "observation_session_id": None} for row in rows]
         invalid = [viewer_invalid(row) for row in invalid]

@@ -28,6 +28,11 @@
     - OBS-09 실행기는 계약이 고르는 수집 프로파일(`adapters/native_log_profiles.py`)을 읽는다. vLLM 계약은 기존 상수 그대로의 vLLM 프로파일을 고른다. SGLang은 CRI 줄만 읽고(attach 없음) 닫힌 `bracketed-asctime/1` 문법으로 파싱하며, 투영은 `guard-log-integrity-capture/4`로 남긴다.
     - 전송은 `runtime/kubernetes_log_integrity_http.py`가 본문 표식(`rid`)을 한 번 선언받아 기존 검사에 넘긴다(`kubernetes_http.py`는 그대로).
     - VE-NURI 9번째 개정 `docs/dev-1/mvp-enterprise-policy-20261218.json`: OBS-09 세 키를 `engine: "sglang"` 범위로만 둔다. 캠페인 정책은 `--engine` 값으로 엔진 범위 결정을 고른다. 수동 증거 상한에는 별도 계약 `sglang-request-log/1`을 더했다.
+  - **시험용 요청 로그 수준은 level 1(기술 기본값, 2026-12-18 실측 뒤):**
+    - campaign-c3deac9774b7(8265a905)에서 level 2는 요청마다 `Receive OpenAI`·`Receive`·`Finish` 세 줄을 남겼다. 각 줄에 prompt 원문과 token ID가 필드마다 2,048자까지 들어갔다.
+    - REQ-17이 약 1,020건을 보낸 직후 REQ-20이 기동 로그 앞부분을 다시 읽지 못했다(`REQ20_CAPTURE_PREFIX_UNVERIFIED`). 요청당 약 20KB가 쌓여 컨테이너 로그가 교체된 것으로 본다. vLLM은 `--max-log-len 512`라 이 문제가 없었다.
+    - level 1은 `Receive OpenAI`를 쓰지 않고, `Receive`·`Finish`에서 text·input_ids·output_ids를 뺀다. `rid`는 그대로 `repr`로 찍힌다. 그래서 시험 사건과 신뢰 필드는 바뀌지 않고, 로그 양과 원문 노출만 준다.
+    - 계약 행·검토 기록·판본 행을 함께 고쳤다. level 2 이상은 계약 밖으로 거부한다.
 - **유지:** 판정 규칙(binary-v3)은 바꾸지 않는다. 관측은 읽기만 하고 엔진 동작을 바꾸지 않는다. 원문·토큰은 기록하지 않고 요청 ID는 해시로만 남긴다.
 - **열린 질문(사용자 결정 필요):** 팩 OBS-09 PASS 규칙은 `log_trusted_fields`가 [process, level, source]인지 고정값으로 본다. SGLang은 위반이 없어도 이 조건 때문에 사유 태그가 붙은 PASS까지만 간다. 바꾸려면 사용자 결정과 팩 개정이 필요하다(이번에는 팩을 바꾸지 않았다).
 
@@ -106,7 +111,7 @@
     - vLLM의 정상 전용 경로(REQ-08·19, 2026-12-04~05)와 LIF-14 D4 한계 표시를 그대로 따른 것이다.
   - 공급 창은 SGLang에서 끈다. 공급 점검은 본 기동의 정상 경로 항목으로 돈다. 창은 2026-12-04에 PASS 경로용으로 더한 장치이고, 창의 역할 Pod·프로브는 vLLM 패키지를 전제한다.
   - REQ-06: 두 판본 모두 `--enable-response-store`로 기동한다. 2026-12-09 결정 A(`VLLM_ENABLE_RESPONSES_API_STORE=1`)의 SGLang 대응이다.
-  - OBS-09: 두 판본 모두 시험 한정 요청 로그(`--log-requests --log-requests-level 2`)를 켠다. 2026-12-04 결정의 SGLang 대응이다.
+  - OBS-09: 두 판본 모두 시험 한정 요청 로그(`--log-requests --log-requests-level 2`)를 켠다. 2026-12-04 결정의 SGLang 대응이다. 2026-12-18부터 level 1이다(2026-12-18 항목).
   - Kubernetes readiness·startup probe는 `/ready`를 쓴다. SGLang `/health`는 대기 중에 토큰 1개를 생성하기 때문이다. guard 자체 프로브는 `/health`를 그대로 쓴다.
 - **정책은 이 작업에서 바꾸지 않는다.** VE-NURI의 승인 이미지·승인 entrypoint·PLT-06 worker 표지·usage 경로는 vLLM 값이다. 그래서 SGLang에서는 SUP-04 등이 정책 범위 FAIL이나 gap이 될 수 있다. SUP-04 이미지·기동 승인은 같은 날 사용자 결정으로 8번째 개정을 했다(위 "VE-NURI 8번째 개정"). PLT-06 표지·usage 경로는 그대로다.
 - **허영조 PR과의 관계:**

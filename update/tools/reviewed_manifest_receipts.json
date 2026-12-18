@@ -1975,6 +1975,11 @@
       "manifest_sha256": "e3b9bc7fffe9c5a08fb5730b0d6d70b6c34b692d4bb6db9e5189eeac6344832b",
       "reviewed_by": "Claude / 12-18 SGLang OBS-09 로그 계약·정책 V9(엔진별 결정) / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-18T11:24:10+00:00"
+    },
+    {
+      "manifest_sha256": "91c0eb16c55e078bec44d8633207dc525dbff41bde13b0949bfad3b496f89249",
+      "reviewed_by": "Claude / 12-18 SGLang 시험용 요청 로그 level 1(REQ-20 로그 교체 대응) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-18T13:41:26+00:00"
     }
   ]
 }

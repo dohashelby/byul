@@ -217,7 +217,7 @@
       "same_text": true,
       "regions": [],
       "meaning_holds": true,
-      "reasoning": "Level >= 2 also writes 'Receive OpenAI: obj={...}' with the raw request model_dump, including the body rid as repr. It is a separate event head (ReceiveOpenAI), never the trial event."
+      "reasoning": "Only level >= 2 writes 'Receive OpenAI: obj={...}' (the raw request model_dump, body rid as repr); at the contract's level 1 the record is not written. If it appears it is a separate event head (ReceiveOpenAI), never the trial event."
     },
     {
       "id": "request-logger-finished",
@@ -265,7 +265,7 @@
       "same_text": true,
       "regions": [],
       "meaning_holds": true,
-      "reasoning": "Level 2: max_length 2048 and no skipped field names, so rid is rendered in full for IDs up to 2048 characters (trial IDs are at most 512 bytes). Levels 0/1/3 change truncation or skipped fields and are outside the contract."
+      "reasoning": "Level 1: max_length 1 << 30 and skipped field names text, input_ids, input_embeds, image_data, audio_data, video_data, lora_path (output: text, output_ids, embedding). rid is not skipped, so it is rendered in full by repr (trial IDs are at most 512 bytes) and prompt text and token IDs are not written. Levels 0/2/3 change skipped fields or truncation and are outside the contract."
     },
     {
       "id": "request-logger-log",
@@ -328,7 +328,7 @@
         }
       ],
       "meaning_holds": true,
-      "reasoning": "Renders GenerateReqInput as GenerateReqInput(rid=<repr>, ...). Field order is dataclasses.fields() order in both releases."
+      "reasoning": "Renders GenerateReqInput as GenerateReqInput(rid=<repr>, ...), leaving out the level's skipped field names (rid is never skipped). Field order is dataclasses.fields() order in both releases."
     },
     {
       "id": "generate-req-input-head",
@@ -496,7 +496,7 @@
       "same_text": true,
       "regions": [],
       "meaning_holds": true,
-      "reasoning": "The Receive OpenAI record is written only with --log-requests at level >= 2, before conversion."
+      "reasoning": "The Receive OpenAI record is written only with --log-requests at level >= 2, before conversion; at the contract's level 1 it is not written."
     },
     {
       "id": "configure-logger",
@@ -544,11 +544,11 @@
       "same_text": true,
       "regions": [],
       "meaning_holds": true,
-      "reasoning": "--log-requests (bool), --log-requests-level (choices 0-3, default 2), --log-requests-format (text|json), --log-requests-target. All share the prefix --log-requests; the contract admits exactly --log-requests and --log-requests-level 2 and refuses any other argument with that prefix (including --opt=value spellings and abbreviations)."
+      "reasoning": "--log-requests (bool), --log-requests-level (choices 0-3, default 2), --log-requests-format (text|json), --log-requests-target. All share the prefix --log-requests; the contract admits exactly --log-requests and --log-requests-level 1 and refuses any other argument with that prefix (including --opt=value spellings and abbreviations)."
     }
   ],
   "line_facts": {
-    "request_log": "Each request at --log-requests-level 2 writes three stdout records, each one physical line: 'Receive OpenAI: obj={...}' (serving_base), 'Receive: obj=GenerateReqInput(rid=<repr>, ...)' (tokenizer_manager) and 'Finish: obj=..., out={...}'. Only the Receive record is the trial event. Its trusted fields are the formatter time and the engine-written head; the rest of the message is untrusted request data.",
+    "request_log": "Each request at --log-requests-level 1 writes two stdout records, each one physical line: 'Receive: obj=GenerateReqInput(rid=<repr>, ...)' without text and input_ids (tokenizer_manager) and 'Finish: obj=..., out={...}' without text and output_ids. Level 1 keeps the request log small: at level 2 every request also wrote 'Receive OpenAI' and up to 2048 characters of prompt text and token IDs per field, which rotated the container log during one campaign (2026-12-18). Only the Receive record is the trial event. Its trusted fields are the formatter time and the engine-written head; the rest of the message is untrusted request data.",
     "other_lines": "General engine logs go to stderr as '[<time>{.ms}{ rank tag}] <message>' and uvicorn access lines to stdout as 'INFO:     <client> - \"<request line>\" <status>'. kubectl logs merges both streams into one CRI stream; the reference collector reads bracketed lines as 'other' events and counts unbracketed lines without a trial fragment as ignored lines.",
     "response_id": "The completion response id equals the body rid (no prefix). The x-request-id and x-override-rid headers are never sent with a trial."
   },
@@ -562,7 +562,7 @@
       ],
       "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
       "pin_status": "candidate_pin",
-      "contract_sha256": "d49cc9a1e9e842049829e2120d881f0f31d4008b8362e0bac3f07ab9a7fbde9d"
+      "contract_sha256": "9f1af541a47ec8cd373854c4bf8ae1f48c3673e6ae91512f1c3f3697fe41fa6d"
     },
     {
       "version": "0.5.23",
@@ -572,7 +572,7 @@
       ],
       "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
       "pin_status": "candidate_pin",
-      "contract_sha256": "a07777da419fc17820326219880dcff14635b662bc76afa848910468d0a49305"
+      "contract_sha256": "2d9a9e031f1c31ef2a4eee4fbd26ddba99a46cf59a0cd4bba2de6ca53c5d872f"
     }
   ],
   "open": [

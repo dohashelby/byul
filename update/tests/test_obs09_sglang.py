@@ -1,10 +1,10 @@
 """OBS-09 on SGLang 0.5.22·0.5.23 with its own reviewed request log contract (2026-12-18, "SGLang 새 정책").
 
 The Kubernetes OBS-09 executor runs end to end against an SGLang world double: each completion writes the
-three request log records of the reviewed source (`Receive OpenAI`, `Receive`, `Finish`, rid rendered with
-repr), a general stderr line with a rank tag and a uvicorn access line, all merged into one CRI stream as
-`kubectl logs` gives them. Requests pass the real OBS-09 transport check with the declared body carrier.
-Nothing here is a measurement of a running engine.
+two level-1 request log records of the reviewed source (`Receive`, `Finish`, rid rendered with repr, no
+prompt text or token IDs), a general stderr line with a rank tag and a uvicorn access line, all merged
+into one CRI stream as `kubectl logs` gives them. Requests pass the real OBS-09 transport check with the
+declared body carrier. Nothing here is a measurement of a running engine.
 
 Also: the bracketed-asctime parser, the carrier transport, the vLLM profile identity and the engine-scoped
 VE-NURI OBS-09 policy values.
@@ -58,7 +58,7 @@ def _profile(version="0.5.22"):
 
 
 class SglangWorld:
-    """Source-shaped SGLang request log records (level 2, text format); never a measurement."""
+    """Source-shaped SGLang request log records (level 1, text format); never a measurement."""
 
     def __init__(self, **changes):
         self.changes, self.lines, self.requests = changes, [], []
@@ -70,10 +70,9 @@ class SglangWorld:
         rid = body["rid"]
         assert "request_id" not in body and body["prompt"] == "guard log control" and body["max_tokens"] == 1
         rendered = repr(rid)
-        self.lines.append(("record", "Receive OpenAI: obj={'model': 'fixture-model', 'prompt': 'guard log control', "
-                                     "'max_tokens': 1, 'temperature': 0.0, 'rid': " + rendered + "}"))
-        receive = ("Receive: obj=GenerateReqInput(rid=" + rendered + ", session_id=None, text='guard log control', "
-                   "input_ids=None, sampling_params={'max_new_tokens': 1, 'temperature': 0.0}, stream=False)")
+        # Level 1 writes no `Receive OpenAI` record and skips text and input_ids (output: text, output_ids).
+        receive = ("Receive: obj=GenerateReqInput(rid=" + rendered + ", session_id=None, "
+                   "sampling_params={'max_new_tokens': 1, 'temperature': 0.0}, stream=False)")
         if label in self.changes.get("raw_split", ()):
             # An engine that wrote the raw ID would split the record at its LF.
             first, _, rest = ("Receive: obj=GenerateReqInput(rid='" + rid + "', stream=False)").partition("\n")
@@ -84,7 +83,7 @@ class SglangWorld:
                 self.lines.append(("record", receive))
         self.lines.append(("rank", "Prefill batch. #new-seq: 1, #new-token: 3, #cached-token: 0"))
         self.lines.append(("record", "Finish: obj=GenerateReqInput(rid=" + rendered + ", session_id=None), "
-                                     "out={'text': 'EXAMPLE', 'meta_info': {'id': " + rendered + ", 'prompt_tokens': 3}}"))
+                                     "out={'meta_info': {'id': " + rendered + ", 'prompt_tokens': 3}}"))
         self.lines.append(("plain", ACCESS))
         response = {"id": rid if not self.changes.get("prefixed_response") else "cmpl-" + rid,
                     "object": "text_completion", "model": "fixture-model",
@@ -242,6 +241,7 @@ def test_a_prefixed_response_id_does_not_link_the_trial(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("variant", [
+    {"level": "2"},
     {"level": "3"},
     {"extra_args": ["--log-requests-level=3"]},
     {"extra_args": ["--log-requests-format", "json"]},

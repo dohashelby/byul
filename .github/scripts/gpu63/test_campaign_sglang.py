@@ -23,7 +23,7 @@ import stock_capture as stock
 from guard.adapters.sglang_release_profiles import release_profile as sglang_row
 
 PAIR = ("0.5.22", "0.5.23")
-SGLANG_ADDITIONS = ["--log-requests", "--log-requests-level", "2", "--enable-response-store"]
+SGLANG_ADDITIONS = ["--log-requests", "--log-requests-level", "1", "--enable-response-store"]
 # The checks that read the rows' lifecycle overlay (2026-12-18).
 OVERLAY_CHECKS = ("LIF-10", "LIF-12", "REQ-12")
 # The checks that read the rows' engine-callback overlay (2026-12-18, step 3).

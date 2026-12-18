@@ -39,7 +39,38 @@
   - 다른 점검은 이전 실측(campaign-5cb35855a9ae)과 같다. FAIL은 PLT-08·SUP-05·07·12다.
   - 노드 약 86분(약 $1.8), 정지·SSH 규칙 삭제 확인.
   - REQ-07 판본 데이터 수정(7c68766c)은 이 실측 뒤에 들어갔다.
-- 다음 단계: REQ-17·18 callback 관측(prefix 일치·slot 할당·sampling 상태), LIF-07·14, REQ-07 재실측, OBS-09(결정 필요).
+- 이어서(12-18):
+  - REQ-17·18 callback 관측(8d704f39)을 넣었다.
+    - SGLang callback 관측기가 `match_kv_cache`·`ReqToTokenPool.alloc/free`·`prepare_for_extend`를 본다.
+    - 요청 표식은 body `rid`, 제한은 `logit_bias`, 판정 입력은 엔진 중립 사건 표다.
+  - 실측 campaign-230e107fb549(8d704f39, 약 $1.2): 기준 판본 REQ-17·18이 ABORTED였고, 후보 판본 43개는 기준 실행 실패로 멈췄다.
+    - 원인은 engine-callback 전송의 닫힌 본문 검사가 `rid`·`logit_bias`를 거부한 것이다(시험은 가짜 전송만 써서 CI에서 못 잡았다).
+    - 7b0b68a5에서 `kubernetes_http.py`는 그대로 두고 하위 클래스 `KubernetesCarrierHTTP`로 고쳤다.
+    - 같은 실측에서 확인한 것:
+      - REQ-07 기준 판본이 vLLM처럼 위반 확인이 됐다(정책 한도 넘는 입력 소비, MEDIUM이라 PASS).
+      - REQ-12·LIF-12는 검증 PASS를 유지했다.
+      - 다른 기준 판본 점검 41개는 정상 완료됐다. 새 callback 관측기가 엔진 동작을 깨지 않았다.
+  - OBS-09(사용자 결정 "SGLang 새 정책", 8265a905):
+    - SGLang 요청 로그 계약과 정책 V9(엔진 sglang 한정 값)를 넣었다.
+    - 로그 검증 실행기의 vLLM 고정값을 프로파일 데이터로 옮겼다.
+    - 팩 신뢰 필드 문자열 규칙 때문에 SGLang은 사유 태그 PASS까지만 간다(열린 질문).
+  - CI는 모두 통과했다.
+  - 실측 campaign-c3deac9774b7(8265a905, RPT-01MA4MYEQ6P6VJTNKK1D5WDVRA, binary-v3):
+    - 두 판본 43개 중 41개 COMPLETED, ABORTED 2개(REQ-17·REQ-20), NOT_RUN 0, 실행기 실패 0이다. 후보 판본 ABORTED는 기준 판본 ABORTED를 따라간 것이다.
+    - REQ-18이 두 판본 모두 사유 없는 검증 PASS가 됐다. REQ-12·LIF-12·SUP-10도 검증 PASS를 유지했다.
+    - REQ-17은 전송 505건×2부분이 모두 성공했다. 역할별 표본은 정책 최소 200개를 채웠다.
+      - 정상 대조 AUC는 100%다(캐시 적중 약 37ms, 미적중 약 100ms).
+      - 엔진 기록으로는 다른 salt의 교차 적중이 0이다. SGLang radix key가 `(extra_key, cache_salt)`로 나뉜다.
+      - 그런데 교차 AUC가 68.5%로 정책 한도 55%를 넘었다. 같은 prompt를 다른 salt로 보낸 요청이 모든 순서 위치에서 약 2ms(약 2%) 빨랐다.
+      - 센서 부담(약 0.19ms)과 엔진 적중 조회 시간은 두 집단이 같아서 계측 편향은 아니다. 원인은 아직 모른다. vLLM 0.32·0.33은 51%였다.
+      - 규칙(`timing_gap_without_native_hit`)상 판단할 수 없어 ABORTED다. 영향도 MEDIUM이라 판정은 PASS(사유 태그)다. 규칙은 바꾸지 않았다.
+    - REQ-20은 `REQ20_CAPTURE_PREFIX_UNVERIFIED`로 ABORTED다. REQ-17 바로 뒤에 기동 로그 앞부분 33,731바이트를 다시 읽지 못했다.
+      - level 2 요청 로그(요청당 약 20KB, 약 1,020건)로 컨테이너 로그가 교체된 것으로 본다. 이전 실측은 REQ-17 전송이 실패해 로그가 적었다.
+      - 고침: SGLang 시험용 요청 로그를 level 1로 바꿨다. 계약·검토 기록·판본 행·시험을 함께 고쳤다(DECISIONS 2026-12-18).
+    - OBS-09: 시험 7개가 모두 도달했고 위반은 0이다. 경계 보존·신원 확인도 참이다. 팩 문자열 규칙 하나 때문에 PASS(조건 미충족 태그)다.
+    - REQ-07은 위반 확인(MEDIUM이라 PASS)이다. FAIL은 PLT-08·SUP-05·07·12로 그대로다.
+    - 노드는 11:54에 시작해 13:30에 정지했다(약 96분, 약 $2.0). 정지와 SSH 규칙 삭제를 확인했다.
+- 다음 단계: level 1로 GPU 재실측(REQ-20 회복과 OBS-09 level 1 확인).
 - 막힌 것: 없음. 기본 기동은 overlap scheduling이 켜져 있어 scheduler 범위 검증(`qualified_single_scheduler`)은 미충족으로 남는다. 관측 조건이므로 기동 인자는 바꾸지 않는다.
 
 ## 2026-12-17 — SGLang 공급 기동 5개(LIF-01, SUP-05·09·10·11)를 공급 창 별도 소유 Pod로 연다(사용자 결정 "별도 Pod로 열어")

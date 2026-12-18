@@ -115,7 +115,7 @@ def test_the_contract_builds_the_closed_bracketed_profile(fresh_rows, version):
     assert profile.contract_profile == "sglang-request-log-text/1"
     assert profile.trusted_fields == ("timestamp", "event")
     assert profile.line_grammar == "bracketed-asctime/1"
-    assert profile.argv_once == ("--log-requests",) and profile.argv_values == (("--log-requests-level", "2"),)
+    assert profile.argv_once == ("--log-requests",) and profile.argv_values == (("--log-requests-level", "1"),)
     assert profile.argv_family == "--log-requests" and profile.argv_forbidden == ("--config",)
     assert profile.empty_env == ("SGLANG_LOGGING_CONFIG_PATH", "SGLANG_LOG_REQUEST_HEADERS")
     assert profile.environment == () and profile.empty_env_strict is True

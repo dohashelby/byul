@@ -13,8 +13,8 @@
       "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
       "pin_status": "candidate_pin",
       "review_record": "sglang_obs09_native_log_review.json",
-      "review_record_sha256": "908566e3df27cffdc1c7f033b0c93333e4885ab0031ceb40ade3f76b444ce600",
-      "contract_sha256": "d49cc9a1e9e842049829e2120d881f0f31d4008b8362e0bac3f07ab9a7fbde9d",
+      "review_record_sha256": "16253bf358aa15b835b42dfa7221263d1ea2fc7ace11e84d005299392b10b96f",
+      "contract_sha256": "9f1af541a47ec8cd373854c4bf8ae1f48c3673e6ae91512f1c3f3697fe41fa6d",
       "contract": {
         "profile": "sglang-request-log-text/1",
         "collector_profile": "guard-sglang-request-log-v1",
@@ -28,7 +28,7 @@
           "args": [
             "--log-requests",
             "--log-requests-level",
-            "2"
+            "1"
           ],
           "argv_family": "--log-requests",
           "empty_env": [
@@ -120,8 +120,8 @@
       "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
       "pin_status": "candidate_pin",
       "review_record": "sglang_obs09_native_log_review.json",
-      "review_record_sha256": "908566e3df27cffdc1c7f033b0c93333e4885ab0031ceb40ade3f76b444ce600",
-      "contract_sha256": "a07777da419fc17820326219880dcff14635b662bc76afa848910468d0a49305",
+      "review_record_sha256": "16253bf358aa15b835b42dfa7221263d1ea2fc7ace11e84d005299392b10b96f",
+      "contract_sha256": "2d9a9e031f1c31ef2a4eee4fbd26ddba99a46cf59a0cd4bba2de6ca53c5d872f",
       "contract": {
         "profile": "sglang-request-log-text/1",
         "collector_profile": "guard-sglang-request-log-v1",
@@ -135,7 +135,7 @@
           "args": [
             "--log-requests",
             "--log-requests-level",
-            "2"
+            "1"
           ],
           "argv_family": "--log-requests",
           "empty_env": [

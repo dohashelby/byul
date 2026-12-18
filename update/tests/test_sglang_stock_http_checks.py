@@ -595,7 +595,7 @@ SG_UID = "12345678-1234-1234-1234-1234567890ab"
 SG_NAMESPACE_UID = "abcdef01-2345-6789-abcd-ef0123456789"
 SG_COMMAND = ["python3", "-m", "sglang.launch_server"]
 SG_ARGV = ["--model-path", "/models", "--served-model-name", "fixture-model", "--context-length", "4096",
-           "--log-requests", "--log-requests-level", "2", "--enable-response-store"]
+           "--log-requests", "--log-requests-level", "1", "--enable-response-store"]
 
 
 def sglang_stock_pod():

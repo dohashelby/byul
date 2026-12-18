@@ -118,13 +118,14 @@ SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측에서 vLLM과 같은 수준�
 - **왜 따로 두나:** SGLang 요청 로그에는 vLLM 기준 정책이 신뢰 필드로 요구하는 process·level·source가 없다. 그래서 SGLang 요청 로그가 실제로 쓰는 형식으로 판본 로그 계약과 OBS-09 정책 값을 따로 둔다. vLLM 계약·정책은 그대로다.
 - **로그 사실**(0.5.22 baa9befa·0.5.23 297e54fd 태그 소스, 검토 기록 `adapters/assets/sglang_obs09_native_log_review.json`):
   - 요청 로그 기록기(`utils/log_utils.py`)는 `[%(asctime)s] %(message)s`(초 단위 시각) 형식으로 stdout에 쓰고 root logger로 넘기지 않는다. 두 판본 bytes가 같다.
-  - 판본 행의 기동 인자 `--log-requests --log-requests-level 2`에서 요청 하나는 `Receive OpenAI: obj={...}`, `Receive: obj=GenerateReqInput(rid=<repr>, ...)`, `Finish: obj=..., out={...}` 세 줄을 남긴다. 시험 사건은 `Receive` 한 줄뿐이다.
+  - 판본 행의 기동 인자 `--log-requests --log-requests-level 1`에서 요청 하나는 `Receive: obj=GenerateReqInput(rid=<repr>, ...)`(text·input_ids 없음)와 `Finish: obj=..., out={...}`(text·output_ids 없음) 두 줄을 남긴다. 시험 사건은 `Receive` 한 줄뿐이다.
+  - level 2는 `Receive OpenAI` 줄과 필드마다 2,048자까지의 prompt 원문·token ID를 더 남긴다. 2026-12-18 실측에서 REQ-17 요청 뒤 컨테이너 로그가 교체돼 REQ-20의 기동 로그 결속이 끊겨서 level 1로 바꿨다(DECISIONS 2026-12-18).
   - `GenerateReqInput`은 첫 필드가 `rid`인 dataclass다. `rid`는 Python `repr`로 찍혀 CR·LF가 `\r`·`\n`으로 바뀐다. 그래서 줄바꿈 시험 ID도 한 물리 줄로 남고, 기대 사건 머리는 호스트가 같은 `repr`로 계산한다.
   - 완성 요청의 본문 `rid`가 엔진 요청 ID이고, 응답 ID는 그 값 그대로다(`cmpl-` 접두 없음). 두 판본의 차이는 watermark 비밀 가리기 방식뿐이며 `rid` 표시에는 영향이 없다.
   - 일반 엔진 로그는 stderr에 `[시각 TP0] ...` 꼴로, uvicorn 접근 로그는 stdout에 쓴다. `kubectl logs`는 두 흐름을 합쳐 준다.
 - **계약 행:** `adapters/assets/sglang_native_log_contract_rows.json`(판본마다 한 행, 읽기는 `adapters/sglang_native_log_rows.py`).
   - 수집기 `guard-sglang-request-log-v1`, 신뢰 필드 timestamp·event, 문법 `bracketed-asctime/1`, Kubernetes 원천 `kubernetes-cri-time-v1`이다.
-  - 기동 조건은 `--log-requests`와 `--log-requests-level 2` 각 한 번이다. `--log-requests`로 시작하는 다른 인자(`=` 표기, `--log-requests-format`·`--log-requests-target` 포함)와 `--config`는 거부한다. `SGLANG_LOGGING_CONFIG_PATH`·`SGLANG_LOG_REQUEST_HEADERS`는 비어 있어야 한다.
+  - 기동 조건은 `--log-requests`와 `--log-requests-level 1` 각 한 번이다. `--log-requests`로 시작하는 다른 인자(`=` 표기, `--log-requests-format`·`--log-requests-target` 포함)와 `--config`는 거부한다. `SGLANG_LOGGING_CONFIG_PATH`·`SGLANG_LOG_REQUEST_HEADERS`는 비어 있어야 한다.
   - 행은 검토 기록 해시, 계약 해시, 판본 행의 이미지·소스 commit·`launch.request_logging`과 모두 맞을 때만 쓴다. 정확한 (이미지, 판본)에만 깊은 사본을 준다.
 - **실행기:** 계약이 고르는 수집 프로파일(`adapters/native_log_profiles.py`)을 읽는다. 실행기는 엔진 이름을 비교하지 않는다.
   - 요청은 본문 `rid`에 시험 ID를 넣는다. 전송(`runtime/kubernetes_log_integrity_http.py`)은 이 표식을 한 번 선언받아 기존 OBS-09 검사에 넘긴다. 선언할 수 없으면 신원 미확인으로 남고 요청을 보내지 않는다.

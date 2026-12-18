@@ -10,6 +10,9 @@
 2. 기준 export의 파일 SHA가 검토된 계약 `sources[].sha256`과 같은지 본다(기준 앵커).
 3. 계약 `lines`의 각 구간을 대상 파일에서 글자 그대로 같은 블록으로 찾는다. 정확히 한 곳이어야 한다.
    글자가 다른 줄은 양쪽 모두 ast로 확인한 docstring 줄일 때만 허용하고 `contract_docstring_lines`에 적는다.
+   그래도 없으면 양쪽의 주석만 있는 줄(tokenizer COMMENT 앞에 공백뿐인 줄, 문자열 안의 `#`은 아님)을 빼고
+   같은 블록 하나를 찾는다(주석 줄 추가·삭제·변경 허용, 2026-12-15 사용자 결정). 대상 구간은 남긴 첫 줄부터
+   마지막 줄까지이고 `contract_comment_lines`에 적는다. 코드 줄이 하나라도 다르면 그대로 거부한다.
 4. 각 구간을 감싸는 가장 안쪽 함수·클래스(감싼 범위)를 기준 ast에서 찾고, 대상에서 같은 이름 경로를 찾는다.
    두 범위의 텍스트가 다르면 difflib으로 바뀐 구역을 모두 나열한다(구역마다 양쪽 줄 범위와 sha256).
 5. 바뀐 감싼 범위마다 검토 기록(`guard-req11-consumer-line-review/1`)이 있어야 한다. 기록은 범위 텍스트의
@@ -32,9 +35,11 @@ import base64
 import copy
 import difflib
 import hashlib
+import io
 import json
 import re
 import sys
+import tokenize
 from pathlib import Path
 
 from tools.obs09_release_row import SOURCES_SCHEMA, _PINNED, bare_image, decode_files, format_lines, parse_lines
@@ -112,22 +117,43 @@ def enclosing(tree, start, end, line_count):
     return best or (MODULE_SCOPE, 1, line_count)
 
 
-def locate(ref_lines, side_lines, start, end, ref_doc, side_doc):
-    """Side start line of the one block equal to reference lines start..end.
+def comment_lines(text):
+    """Line numbers whose only content is a `#` comment: a tokenizer COMMENT with nothing before it.
 
-    Returns (status, side_start, docstring_pairs). A block with differing lines is accepted only
-    when exactly one exact block is absent and every differing line is a docstring line on both sides.
+    A `#` inside a string literal is no comment. A text the tokenizer refuses has no comment lines.
+    """
+    lines = split_lines(text)
+    found = set()
+    try:
+        for token in tokenize.generate_tokens(io.StringIO(text).readline):
+            if token.type == tokenize.COMMENT:
+                row, col = token.start
+                if 1 <= row <= len(lines) and not lines[row - 1][:col].strip():
+                    found.add(row)
+    except (tokenize.TokenError, SyntaxError):
+        return set()
+    return found
+
+
+def locate(ref_lines, side_lines, start, end, ref_doc, side_doc, ref_comments=frozenset(), side_comments=frozenset()):
+    """Side line range of the one block equal to reference lines start..end.
+
+    Returns (status, side_start, side_end, docstring_pairs). A block with differing lines is accepted
+    only when exactly one exact block is absent and either every differing line is a docstring line on
+    both sides (same width), or, failing that, the block is equal once comment-only lines are dropped
+    on both sides (comments inserted, removed or changed). The side range then runs from the side line
+    of the first kept reference line to that of the last. Each relaxation must find exactly one block.
     """
     block = ref_lines[start - 1:end]
     if len(block) != end - start + 1:
-        return "OUT_OF_RANGE", None, []
+        return "OUT_OF_RANGE", None, None, []
     width = len(block)
     positions = range(1, len(side_lines) - width + 2)
     exact = [p for p in positions if side_lines[p - 1:p - 1 + width] == block]
     if len(exact) == 1:
-        return "IDENTICAL", exact[0], []
+        return "IDENTICAL", exact[0], exact[0] + width - 1, []
     if exact:
-        return "AMBIGUOUS", None, []
+        return "AMBIGUOUS", None, None, []
     masked = []
     for p in positions:
         pairs = []
@@ -139,8 +165,20 @@ def locate(ref_lines, side_lines, start, end, ref_doc, side_doc):
         else:
             masked.append((p, pairs))
     if len(masked) == 1:
-        return "DOCSTRING_LINES_DIFFER", masked[0][0], masked[0][1]
-    return ("AMBIGUOUS" if masked else "UNMAPPED"), None, []
+        p = masked[0][0]
+        return "DOCSTRING_LINES_DIFFER", p, p + width - 1, masked[0][1]
+    if masked:
+        return "AMBIGUOUS", None, None, []
+    code = [line for k, line in enumerate(block) if start + k not in ref_comments]
+    if not code:
+        return "UNMAPPED", None, None, []
+    kept = [n for n in range(1, len(side_lines) + 1) if n not in side_comments]
+    sequence = [side_lines[n - 1] for n in kept]
+    found = [(kept[q], kept[q + len(code) - 1]) for q in range(len(sequence) - len(code) + 1)
+             if sequence[q:q + len(code)] == code]
+    if len(found) == 1:
+        return "COMMENT_LINES_DIFFER", found[0][0], found[0][1], []
+    return ("AMBIGUOUS" if found else "UNMAPPED"), None, None, []
 
 
 def regions(ref_lines, side_lines, ref_start, side_start):
@@ -276,7 +314,7 @@ def review(reference_doc, side_doc, *, reference_contract, reference_version, si
             _refuse(refusals, "REFERENCE_IMAGE_MISMATCH", path=source["path"], expected=source["sha256"],
                     actual=entry["sha256"])
 
-    mapped_sources, docstring_pairs, line_rows, changed, scope_rows = [], [], [], [], {}
+    mapped_sources, docstring_pairs, comment_rows, line_rows, changed, scope_rows = [], [], [], [], [], {}
     for source in sources:
         path = source["path"]
         ref = _parse(sides["reference"]["files"][path])
@@ -287,14 +325,16 @@ def review(reference_doc, side_doc, *, reference_contract, reference_version, si
             if sides["side"]["files"][path].get("status") == "OK" and side is None:
                 _refuse(refusals, "SOURCE_UNPARSABLE", side="side", path=path)
             continue
-        (_, ref_lines, ref_tree), (_, side_lines, side_tree) = ref, side
+        (ref_source, ref_lines, ref_tree), (side_source, side_lines, side_tree) = ref, side
         ref_doc, side_doc = docstring_lines(ref_tree), docstring_lines(side_tree)
+        ref_comments, side_comments = comment_lines(ref_source), comment_lines(side_source)
         side_scopes = {}
         for qualname, node in scopes(side_tree):
             side_scopes.setdefault(qualname, []).append(node)
         mapped = []
         for start, end in parse_lines(source["lines"]):
-            status, side_start, pairs = locate(ref_lines, side_lines, start, end, ref_doc, side_doc)
+            status, side_start, side_end, pairs = locate(ref_lines, side_lines, start, end, ref_doc, side_doc,
+                                                         ref_comments, side_comments)
             row = {"path": path, "reference_lines": f"{start}-{end}", "status": status}
             qualname, s_ref, e_ref = enclosing(ref_tree, start, end, len(ref_lines))
             row["scope"] = qualname
@@ -302,11 +342,15 @@ def review(reference_doc, side_doc, *, reference_contract, reference_version, si
                 _refuse(refusals, "CONTRACT_LINES_" + status, path=path, lines=f"{start}-{end}")
                 line_rows.append(row)
                 continue
-            side_end = side_start + (end - start)
             row["side_lines"] = f"{side_start}-{side_end}"
             mapped.append((side_start, side_end))
             for ref_line, side_line in pairs:
                 docstring_pairs.append({"path": path, "reference_line": ref_line, "side_line": side_line})
+            if status == "COMMENT_LINES_DIFFER":
+                comment_rows.append({
+                    "path": path, "reference_lines": row["reference_lines"], "side_lines": row["side_lines"],
+                    "reference_comment_lines": sorted(n for n in ref_comments if start <= n <= end),
+                    "side_comment_lines": sorted(n for n in side_comments if side_start <= n <= side_end)})
             if qualname == MODULE_SCOPE:
                 s_side, e_side = 1, len(side_lines)
             else:
@@ -351,14 +395,17 @@ def review(reference_doc, side_doc, *, reference_contract, reference_version, si
         return {"version": sides[name]["version"], "image": sides[name]["image"], "python": sides[name]["python"],
                 "files": {p: {k: v for k, v in e.items() if k != "raw"} for p, e in sides[name]["files"].items()}}
     report.update(reference=view("reference"), side=view("side"), contract_lines=line_rows,
-                  contract_docstring_lines=docstring_pairs, scopes=list(scope_rows.values()),
-                  side_sources=mapped_sources, review_record_sha256=record_sha, refusals=refusals)
+                  contract_docstring_lines=docstring_pairs, contract_comment_lines=comment_rows,
+                  scopes=list(scope_rows.values()), side_sources=mapped_sources, review_record_sha256=record_sha,
+                  refusals=refusals)
     if refusals:
         return report
     contract = {k: copy.deepcopy(v) for k, v in reference_contract.items() if k not in ("engine_version", "image_digest")}
     by_path = {s["path"]: s for s in mapped_sources}
     contract["sources"] = [{"path": p, "sha256": by_path[p]["sha256"], "lines": by_path[p]["lines"]} for p in paths]
     image = bare_image(sides["side"]["image"])
+    # A row that needed the comment-only exception says so; rows without it keep their earlier basis bytes.
+    excepted = "docstring-only and comment-only lines" if comment_rows else "docstring-only lines"
     report["candidate_row"] = {
         "name": CONTRACT_NAME, "engine": "vllm", "version": side_version, "status": ROW_STATUS,
         "images": [image, "docker.io/" + image], "contract": contract,
@@ -366,9 +413,10 @@ def review(reference_doc, side_doc, *, reference_contract, reference_version, si
         "basis": {"tool": "tools/req11_release_row.py", "schema": SCHEMA, "reference_version": reference_version,
                   "reference_image": bare_image(sides["reference"]["image"]),
                   "comparison": ("every reference contract line range maps to exactly one equal side line block "
-                                 "(docstring-only lines excepted); every changed region of the enclosing "
+                                 f"({excepted} excepted); every changed region of the enclosing "
                                  "function or class is reviewed as not affecting the fixed request"),
                   "contract_docstring_lines": docstring_pairs,
+                  **({"contract_comment_lines": comment_rows} if comment_rows else {}),
                   # Region lists stay in the report and the review record; the row keeps the scope bytes.
                   "scopes": [{k: v for k, v in s.items() if k != "regions"} | {"changed": bool(s["regions"])}
                              for s in scope_rows.values()]}}

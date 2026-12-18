@@ -65,6 +65,15 @@ def validate_payload(event, value):
                 or any(type(value[k]) is not bool for k in ("completed", "timed_out", "qualified_single_scheduler"))
                 or value["completed"] == value["timed_out"]):
             raise ValueError("SGLANG_GPU_FENCE_INVALID")
+    elif event == "SG_DELIVERY":
+        # Stock-overlay profile /2 only (2026-12-18): one output handed to a waiting HTTP call, IDs as hashes.
+        if (set(value) != {"phase", "sequence", "request_sha256", "output_request_sha256", "finish_type",
+                           "asgi_request_sha256", "asgi_invocation_sha256"}
+                or value["phase"] != "YIELD" or type(value["sequence"]) is not int or not 0 < value["sequence"] < 2**31
+                or value["finish_type"] not in {None, "stop", "length", "abort", "other"}
+                or any(value[k] is not None and not hashed(value[k]) for k in (
+                    "request_sha256", "output_request_sha256", "asgi_request_sha256", "asgi_invocation_sha256"))):
+            raise ValueError("SGLANG_DELIVERY_INVALID")
     elif event == "SG_GAP":
         if (not {"code"} <= set(value) <= {"code", "operation"}
                 or value["code"] not in {"STATE_OBSERVATION_UNAVAILABLE", "GPU_FENCE_UNAVAILABLE",
@@ -85,12 +94,19 @@ def clock(context):
     return tuple(context[k] for k in keys)
 
 
-def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, _checkpoint=False):
+def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, _checkpoint=False, profile=None):
     required = set(required_scopes) if type(required_scopes) in (list, tuple, set, frozenset) and all(type(s) is str for s in required_scopes) else set()
+    # The stock-overlay profile (2026-12-18) answers a policy written with another engine's scope names:
+    # a required scope SGLang has no point for stays unverified, named in `scopes_not_in_engine`.
+    from .sglang_lifecycle_release_rows import CAMPAIGN_PROFILE, pins as release_pins
+    foreign = required - SCOPES if profile == CAMPAIGN_PROFILE else set()
     result = {"binding_observed": False, "anchor": None, "events": [], "diagnostic_codes": [],
         "scope_status": [{"scope": s, "required": s in required, "termination_verified": False}
                          for s in sorted(SCOPES)], "native_termination_verified": False,
         "worker_gpu_release_verified": False, "producer_authenticated": False, "security": "UNKNOWN"}
+    if foreign:
+        result["scope_status"] += [{"scope": s, "required": True, "termination_verified": False} for s in sorted(foreign)]
+        result["scopes_not_in_engine"] = sorted(foreign)
     if _checkpoint:
         from guard.executors.lifecycle_checkpoint import covered, recording_covered
         result.update(closure_basis='live_checkpoint', checkpoint_coverage_verified=False)
@@ -98,7 +114,7 @@ def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, _ch
         if code not in result["diagnostic_codes"]:
             result["diagnostic_codes"].append(code)
     if (not hashed(request_sha256) or type(max_delay_ms) is not int or not 0 < max_delay_ms <= 600000
-            or not required or not required <= SCOPES):
+            or not required or not required - foreign <= SCOPES or not required - foreign):
         gap("SGLANG_TERMINATION_SELECTION_INVALID")
         return result
     if type(packet) is not dict or type(packet.get("recordings")) is not list:
@@ -135,10 +151,15 @@ def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, _ch
         if type(context) is not dict:
             gap("SGLANG_NATIVE_PROCESS_UNVERIFIED")
             continue
-        if (rows[0].get("event") != "START" or start.get("profile") != sensor.PROFILE
-                or start.get("commit") != sensor.COMMIT or start.get("schema") != sensor.SCHEMA):
+        try:
+            pin = release_pins(start.get("profile"), start.get("commit"))
+        except (TypeError, ValueError):
+            pin = None
+        if (rows[0].get("event") != "START" or pin is None or start.get("profile") != (profile or sensor.PROFILE)
+                or start.get("commit") != pin["commit"] or start.get("schema") != pin["schema"]):
             gap("SGLANG_NATIVE_PROFILE_UNVERIFIED")
             continue
+        source = pin["source_sha256"]
         physical = (recording.get("session_owner_match") is True
                     and recording.get("listed_file_identity_match") is True
                     and capture.get("process_context_verified") is True
@@ -168,13 +189,13 @@ def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, _ch
             if event == "SG_NATIVE":
                 proof = modules.get(payload["source_module"], {})
                 if (payload["source_verified"] is not True or proof.get("verified") is not True
-                        or proof.get("source_sha256") != sensor.SOURCE_SHA[payload["source_module"]]
+                        or proof.get("source_sha256") != source.get(payload["source_module"])
                         or not hashed(proof.get("code_sha256"))):
                     gap("SGLANG_NATIVE_SOURCE_UNVERIFIED")
             if event in {"SG_NATIVE", "SG_GPU_FENCE"} and payload.get("qualified_single_scheduler"):
                 for name in ("sglang.srt.runtime_context", "sglang.srt.managers.scheduler"):
                     proof = modules.get(name, {})
-                    if (proof.get("verified") is not True or proof.get("source_sha256") != sensor.SOURCE_SHA[name]
+                    if (proof.get("verified") is not True or proof.get("source_sha256") != source.get(name)
                             or not hashed(proof.get("code_sha256"))):
                         gap("SGLANG_RUNTIME_CONFIG_SOURCE_UNVERIFIED")
             safe.append(row)
@@ -203,14 +224,20 @@ def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, _ch
                    and r["payload"]["phase"] in {"APP_RETURN", "APP_RAISE"}
                    and row["monotonic_ns"] <= r["monotonic_ns"] < disconnect[0]["monotonic_ns"] for other_index,_,other_rows in recordings if same_process(index,other_index) for r in other_rows):
                 continue
-            candidates.append((index, context, payload["requests"][0]["request_sha256"], invocation, disconnect[0]))
+            candidates.append((index, context, payload["requests"][0]["request_sha256"], invocation, disconnect[0],
+                               row["monotonic_ns"]))
     if len(candidates) != 1:
         gap("SGLANG_UNIQUE_DISCONNECT_BINDING_UNAVAILABLE")
         return result
-    front, context, native, invocation, anchor = candidates[0]
+    front, context, native, invocation, anchor, assigned_ns = candidates[0]
     if _checkpoint:
         deadline = anchor['monotonic_ns'] + max_delay_ms * 1_000_000
-        if not all(recording_covered(item, packet.get('session'), deadline, context, packet=packet) for item in packet['recordings']):
+        # A recording its process closed by exiting before this request's assignment row (a spawned
+        # helper) is complete under `exit_closed`, the rule the vLLM projection uses (2026-12-04).
+        exit_anchor = assigned_ns if profile == CAMPAIGN_PROFILE else None
+        if not all(recording_covered(item, packet.get('session'), deadline, context, packet=packet,
+                                     exit_anchor=exit_anchor, exit_clock=context if exit_anchor is not None else None)
+                   for item in packet['recordings']):
             gap('SGLANG_CHECKPOINT_PREFIX_UNVERIFIED')
         result['checkpoint_coverage_verified'] = not result['diagnostic_codes']
         if packet.get('capture_mode')=='live_checkpoint_rolling':result['rolling_segments_verified']=result['checkpoint_coverage_verified']
@@ -300,8 +327,10 @@ def project_native(packet, request_sha256, max_delay_ms, required_scopes, *, _ch
         result["worker_gpu_release_verified"] = {"scheduler_state", "worker_batch", "kv_references", "gpu_transfers"} <= completed
     if not result["native_termination_verified"]:
         gap("SGLANG_TERMINATION_REQUIRED_SCOPE_UNVERIFIED")
+    if foreign:
+        gap("SGLANG_SCOPE_NOT_IN_ENGINE")
     return result
 
 
-def project_checkpoint(packet, request_sha256, max_delay_ms, required_scopes):
-    return project_native(packet, request_sha256, max_delay_ms, required_scopes, _checkpoint=True)
+def project_checkpoint(packet, request_sha256, max_delay_ms, required_scopes, *, profile=None):
+    return project_native(packet, request_sha256, max_delay_ms, required_scopes, _checkpoint=True, profile=profile)

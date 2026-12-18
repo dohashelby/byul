@@ -17,6 +17,30 @@
       "public_commit": "db9527a46873454610df6dbedf79a36d6bf1a7f6",
       "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
       "provenance": "public source tarball of the 0.31.0 commit (Buyl evidence folder sup11-site-continuation upstream-src/031); bytes SHA-256 equal to the installed-image MODULE row the lifecycle loader wrote after hashing the installed file (requalify-e2a7f4b60bf7 candidate records/lifecycle/pid-1-31434.jsonl sha256 19bdcd670b0c7a81379cf7c161635c1bae8769064b62e26a79e8f018016e09ea, seq 72, verified true) and to the /8 base row"
+    },
+    "vllm-0.32.0/output_processor.py.txt": {
+      "source": "vllm/v1/engine/output_processor.py",
+      "sha256": "e78c5af6b0db10c93f19af359d4cb003a82f7ddfde1ae2c58084a53a56d0adb4",
+      "bytes": 39790,
+      "image": "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
+      "image_python": "3.12.3",
+      "image_root": "/usr/local/lib/python3.12/dist-packages",
+      "run": "campaign-pair-032-033-u1",
+      "capture": "~/.byul/runs/campaign-pair-032-033-u1/export.tar.gz (sha256 0d90c484c8325b12b73b5136437c8647fff084b609cb0904d07542f066f52f77) member export/capture/baseline/image-sources.json (byul-image-sources/1, file sha256 a1732b34bf233e73c6ce300229b5e609d6b68cab0c68f6adc33127677f04c9ca), entry files[\"vllm/v1/engine/output_processor.py\"]",
+      "extraction": "tar -xzOf export.tar.gz export/capture/baseline/image-sources.json | jq -r '.files[\"vllm/v1/engine/output_processor.py\"].base64' | base64 -d; SHA-256 and byte count equal to the entry's recorded sha256 and bytes",
+      "provenance": "installed image bytes captured by the 0.32.0→0.33.0 pair run probe (baseline side); SHA-256 equal to the /39 catalog row rows[\"vllm.v1.engine.output_processor\"] (adapters/assets/vllm_lifecycle_release_rows.json, release commit 5df63a7203cdb9328d824a27b682e77c7b9928be) that the /41 composite's loader checks"
+    },
+    "vllm-0.33.0/output_processor.py.txt": {
+      "source": "vllm/v1/engine/output_processor.py",
+      "sha256": "f855e23e61ad572dd463b2f97e0cb5c6786f7530b15eb05cdf5bf27c3b0c35a1",
+      "bytes": 42396,
+      "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+      "image_python": "3.12.3",
+      "image_root": "/usr/local/lib/python3.12/dist-packages",
+      "run": "campaign-pair-032-033-u1",
+      "capture": "~/.byul/runs/campaign-pair-032-033-u1/export.tar.gz (sha256 0d90c484c8325b12b73b5136437c8647fff084b609cb0904d07542f066f52f77) member export/capture/candidate/image-sources.json (byul-image-sources/1, file sha256 cb3737c8235bf1f27993852a0cfc3d896c683d968de9be8db7e8347c8406b08d), entry files[\"vllm/v1/engine/output_processor.py\"]",
+      "extraction": "tar -xzOf export.tar.gz export/capture/candidate/image-sources.json | jq -r '.files[\"vllm/v1/engine/output_processor.py\"].base64' | base64 -d; SHA-256 and byte count equal to the entry's recorded sha256 and bytes",
+      "provenance": "installed image bytes captured by the 0.32.0→0.33.0 pair run probe (candidate side); SHA-256 equal to the /40 catalog row rows[\"vllm.v1.engine.output_processor\"] (adapters/assets/vllm_lifecycle_release_rows.json, release commit 4ba787ec9959e566d3b587a796dff07673324da5) that the /42 composite's loader checks"
     }
   },
   "outputs_files": {
@@ -41,8 +65,58 @@
       "run": "requalify-e861976d3e6a",
       "capture": "~/.byul/runs/requalify-e861976d3e6a/x/requalify/candidate/image-sources.json (byul-image-sources/1, file sha256 ea4369938eb1cec92977902b1f15dec9df291c6bb861981b67f3607f246b5f87), entry files[\"vllm/outputs.py\"]",
       "extraction": "jq -r '.files[\"vllm/outputs.py\"].base64' | base64 -d; SHA-256 and byte count equal to the entry's recorded sha256 and bytes"
+    },
+    "vllm-0.32.0/outputs.py.txt": {
+      "source": "vllm/outputs.py",
+      "sha256": "370d233794f0b571174e63cf318ed282ec19b053dd2991a1c28d7340d4423a4e",
+      "bytes": 17281,
+      "image": "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
+      "image_python": "3.12.3",
+      "image_root": "/usr/local/lib/python3.12/dist-packages",
+      "run": "campaign-pair-032-033-u1",
+      "capture": "~/.byul/runs/campaign-pair-032-033-u1/export.tar.gz (sha256 0d90c484c8325b12b73b5136437c8647fff084b609cb0904d07542f066f52f77) member export/capture/baseline/image-sources.json (byul-image-sources/1, file sha256 a1732b34bf233e73c6ce300229b5e609d6b68cab0c68f6adc33127677f04c9ca), entry files[\"vllm/outputs.py\"]",
+      "extraction": "tar -xzOf export.tar.gz export/capture/baseline/image-sources.json | jq -r '.files[\"vllm/outputs.py\"].base64' | base64 -d; SHA-256 and byte count equal to the entry's recorded sha256 and bytes"
+    },
+    "vllm-0.33.0/outputs.py.txt": {
+      "source": "vllm/outputs.py",
+      "sha256": "d6fc34a8766a8fa5364713e6c2f995d9f6c393e50de391370c78c21529b98893",
+      "bytes": 18118,
+      "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+      "image_python": "3.12.3",
+      "image_root": "/usr/local/lib/python3.12/dist-packages",
+      "run": "campaign-pair-032-033-u1",
+      "capture": "~/.byul/runs/campaign-pair-032-033-u1/export.tar.gz (sha256 0d90c484c8325b12b73b5136437c8647fff084b609cb0904d07542f066f52f77) member export/capture/candidate/image-sources.json (byul-image-sources/1, file sha256 cb3737c8235bf1f27993852a0cfc3d896c683d968de9be8db7e8347c8406b08d), entry files[\"vllm/outputs.py\"]",
+      "extraction": "tar -xzOf export.tar.gz export/capture/candidate/image-sources.json | jq -r '.files[\"vllm/outputs.py\"].base64' | base64 -d; SHA-256 and byte count equal to the entry's recorded sha256 and bytes"
     }
   },
   "outputs_pin_status": "installed image bytes captured from the image by the requalification probe (image-sources.json), not a public source tarball. Class-level review: src/guard/adapters/assets/vllm_output_delivery_review.json versions.<v>.outputs_module.",
-  "pin_status":"installed image bytes by SHA-256 equality with the in-Pod loader hash (not a probe capture of the file itself; image-sources.json of preboot-0a0c19afa46a does not list this path). Function-level review: src/guard/adapters/assets/vllm_output_delivery_review.json."
+  "pin_status": "installed image bytes by SHA-256 equality with the in-Pod loader hash (not a probe capture of the file itself; image-sources.json of preboot-0a0c19afa46a does not list this path). Function-level review: src/guard/adapters/assets/vllm_output_delivery_review.json.",
+  "async_llm_files": {
+    "vllm-0.32.0/async_llm.py.txt": {
+      "source": "vllm/v1/engine/async_llm.py",
+      "sha256": "3491dde64ef226b9f65e4341c944615cf6ebd23de3210293dc66767c4c18365c",
+      "bytes": 56563,
+      "image": "docker.io/vllm/vllm-openai@sha256:6ee133356d49ed24cee03dd0cda3d3980279a11c107ce3e752c89e76540f41c9",
+      "image_python": "3.12.3",
+      "image_root": "/usr/local/lib/python3.12/dist-packages",
+      "run": "campaign-pair-032-033-u1",
+      "capture": "~/.byul/runs/campaign-pair-032-033-u1/export.tar.gz (sha256 0d90c484c8325b12b73b5136437c8647fff084b609cb0904d07542f066f52f77) member export/capture/baseline/image-sources.json (byul-image-sources/1, file sha256 a1732b34bf233e73c6ce300229b5e609d6b68cab0c68f6adc33127677f04c9ca), entry files[\"vllm/v1/engine/async_llm.py\"]",
+      "extraction": "tar -xzOf export.tar.gz export/capture/baseline/image-sources.json | jq -r '.files[\"vllm/v1/engine/async_llm.py\"].base64' | base64 -d; SHA-256 and byte count equal to the entry's recorded sha256 and bytes",
+      "pin": "equal to the /39 catalog row rows[\"vllm.v1.engine.async_llm\"]"
+    },
+    "vllm-0.33.0/async_llm.py.txt": {
+      "source": "vllm/v1/engine/async_llm.py",
+      "sha256": "73ef3bfe5352efa4104fd36a6053e5044f5347b36b197a745361dfe195d5800e",
+      "bytes": 59795,
+      "image": "docker.io/vllm/vllm-openai@sha256:91ee972ab751fb7180bc71c175865e36b091686600dca783d52b2511399810b3",
+      "image_python": "3.12.3",
+      "image_root": "/usr/local/lib/python3.12/dist-packages",
+      "run": "campaign-pair-032-033-u1",
+      "capture": "~/.byul/runs/campaign-pair-032-033-u1/export.tar.gz (sha256 0d90c484c8325b12b73b5136437c8647fff084b609cb0904d07542f066f52f77) member export/capture/candidate/image-sources.json (byul-image-sources/1, file sha256 cb3737c8235bf1f27993852a0cfc3d896c683d968de9be8db7e8347c8406b08d), entry files[\"vllm/v1/engine/async_llm.py\"]",
+      "extraction": "tar -xzOf export.tar.gz export/capture/candidate/image-sources.json | jq -r '.files[\"vllm/v1/engine/async_llm.py\"].base64' | base64 -d; SHA-256 and byte count equal to the entry's recorded sha256 and bytes",
+      "pin": "equal to the /40 catalog row rows[\"vllm.v1.engine.async_llm\"]"
+    }
+  },
+  "async_llm_status": "0.32.0·0.33.0 only: the AsyncLLM callers of the collector (which collector class each request gets, the per-request take loop) read for the 0.32.0·0.33.0 review rows; installed image bytes from the pair run probe.",
+  "release_pin_status": "0.32.0·0.33.0 output_processor.py, outputs.py and async_llm.py: installed image bytes captured by the pair run probe (image-sources.json), not a public source tarball; the output_processor and async_llm bytes equal the catalog release rows. Function and class review: src/guard/adapters/assets/vllm_output_delivery_review.json versions.<v>."
 }

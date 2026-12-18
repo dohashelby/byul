@@ -87,8 +87,14 @@ from guard.adapters.vllm_worker_startup_contract import WORKER as _GPU_WORKER
 from guard.adapters.vllm_baseline_slot_sampling import RUNNER as _GPU_MODEL_RUNNER
 # Modules only the engine-core or a worker process loads (the 15th run's API server holds none of them,
 # its engine core holds the scheduler and gpu_worker). A recording with a MODULE row of any of them is
-# not the API server the 2026-12-09 LIF-07 decision exempts.
-ENGINE_CORE_OR_WORKER_MODULES = frozenset((_termination.SCHED, _termination.RUNNER, _GPU_WORKER, _GPU_MODEL_RUNNER))
+# not the API server the 2026-12-09 LIF-07 decision exempts, except for the scheduler import of a
+# recognized API server below (2026-12-15).
+ENGINE_CORE_MODULES = frozenset((_termination.SCHED,))
+WORKER_MODULES = frozenset((_termination.RUNNER, _GPU_WORKER, _GPU_MODEL_RUNNER))
+ENGINE_CORE_OR_WORKER_MODULES = ENGINE_CORE_MODULES | WORKER_MODULES
+# 2026-12-15 user decision (LIF-07 on 0.33): the API server is the recording with a verified MODULE row
+# of the chat API router, which only the API server process imports.
+API_SERVER_MODULES = frozenset((_termination.CHAT,))
 
 
 def own_request_rows(packet, request_shas):
@@ -178,29 +184,46 @@ def mp_executor_not_loaded(packet, source_sha256=None):
     A multiproc-executor MODULE row (installed or not) in a recording that also holds a MODULE row (verified or
     not) of an engine-core or worker module (`ENGINE_CORE_OR_WORKER_MODULES`) therefore still makes this
     False. Anything else is False.
+
+    2026-12-15 user decision (LIF-07 on 0.33): the 0.33 API server (2026-12-11 pair run, pid 1) imports the
+    scheduler and engine-core modules besides the multiproc executor, while its engine core (pid 102) holds
+    the scheduler with gpu_worker and the model runners. In a recording that is the API server (a verified
+    MODULE row of `API_SERVER_MODULES`) a scheduler row (`ENGINE_CORE_MODULES`) alone is not engine-side
+    evidence, but only when another, non-API-server recording of the session holds a scheduler row too:
+    the engine core then runs in its own process. Without that (an in-process engine core) the scheduler
+    row keeps counting. Worker and model-runner rows (`WORKER_MODULES`) stay engine-side evidence in every
+    recording, the API server's included.
     """
     try:
         recordings = packet['recordings']
         if not recordings:
             return False
         census = False
+        shapes = []
         for item in recordings:
             capture = item.get('capture')
             if not capture or not capture.get('records'):
                 return False
-            mp_row = engine_side = False
+            mp_row = api_server = core = worker = False
             for row in capture['records']:
                 event = row.get('event')
                 payload = row.get('payload') or {}
                 if event == 'INITIALIZATION':
                     return False
                 if event == 'MODULE':
-                    if payload.get('module') == sensor.MP:
+                    module = payload.get('module')
+                    if module == sensor.MP:
                         if not _mp_wrappers_installed(payload, source_sha256):
                             return False
                         mp_row = True
-                    engine_side = engine_side or payload.get('module') in ENGINE_CORE_OR_WORKER_MODULES
-                    census = census or (payload.get('verified') is True and payload.get('module') == REQUEST_PATH_MODULE)
+                    core = core or module in ENGINE_CORE_MODULES
+                    worker = worker or module in WORKER_MODULES
+                    api_server = api_server or (payload.get('verified') is True and module in API_SERVER_MODULES)
+                    census = census or (payload.get('verified') is True and module == REQUEST_PATH_MODULE)
+            shapes.append((mp_row, api_server, core, worker))
+        separate_core = any(core and not api_server for _, api_server, core, _ in shapes)
+        for mp_row, api_server, core, worker in shapes:
+            engine_side = worker or (core and not (api_server and separate_core))
             if mp_row and engine_side:
                 return False
         return census

@@ -12,6 +12,8 @@ from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
 from . import declared_record_absence, sensor_overlay_target
 from guard.configuration import SHARED_LIFECYCLE_OPTION
+from guard.adapters.sglang_lifecycle_release_rows import CAMPAIGN_PROFILE as _SGLANG_CAMPAIGN
+from guard.adapters import sglang_request_attempts as sglang_attempts
 
 
 def shared_checkpoint_covered(packet,match_rows):
@@ -147,6 +149,7 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
     def collect(self,ctx):
         if getattr(ctx,"_declared_absence",None) is not None:return self._collect_declared(ctx)
         start,end=normalize_policy(ctx.policy_values);token=uuid.uuid4().hex
+        sglang=ctx._termination_prepared["profile"]==_SGLANG_CAMPAIGN
         shared=self.cfg.get(SHARED_LIFECYCLE_OPTION) is True
         summary={"profile":PROFILE,"trials":[],"native":None,"diagnostic_codes":[],
             "fixture":{"profile":PROFILE},"whole_scope_complete":False,"late_delivery_verified":False,
@@ -225,7 +228,8 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
                 try:
                     engine=reader.binding["engine"]
                     packet=capture_session(reader,target,container=engine["container"],image=engine["image"],prepared=ctx._termination_prepared,
-                        owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
+                        owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared,
+                        rolling=shared and sglang)
                 except Exception:summary["diagnostic_codes"].append("REQUEST_ATTEMPT_CAPTURE_UNAVAILABLE")
                 sensor_overlay_target.recheck(overlay,ctx.target,ctx.cprobe,summary)
                 summary["native"]={"sealed":sealed,"session_sha256":sha256_hex(ctx._termination_prepared["session"].encode()),
@@ -237,13 +241,16 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
                         "diagnostic_codes":list(r.get("diagnostic_codes") or []),
                         "capture_failure_code":r.get("capture_failure_code")}
                         for r in packet["recordings"]] if packet else []}
-        projected=project_attempts(packet,summary["trials"],binding_hashes=binding_hashes);summary["native_projection"]=projected
+        # SGLang stock overlay (/2, 2026-12-18): its own rows, the same projection keys.
+        projected=(sglang_attempts.project_attempts(packet,summary["trials"]) if sglang
+            else project_attempts(packet,summary["trials"],binding_hashes=binding_hashes));summary["native_projection"]=projected
         if shared:
             summary["native"]=summary["native"] and {**summary["native"],"closure_basis":"live_checkpoint"}
             if not shared_checkpoint_covered(packet,projected["match_rows"]):
                 summary["diagnostic_codes"].append("REQUEST_ATTEMPT_CHECKPOINT_COVERAGE_UNVERIFIED")
                 # Cause only: the coverage code above is already the gap; these name why no own row anchored it.
-                summary["diagnostic_codes"].extend(own_row_causes(projected,summary["trials"]))
+                summary["diagnostic_codes"].extend(own_row_causes(projected,summary["trials"],
+                    module=sglang_attempts.ASSIGNMENT_MODULE if sglang else None))
         summary["diagnostic_codes"].extend(projected["diagnostic_codes"]);summary["http_transport"]=ctx.cprobe.report()
         summary["diagnostic_codes"]=sorted(set(summary["diagnostic_codes"]))
         incomplete=bool(packet is None or not packet["recorded_files_covered"])
@@ -267,7 +274,8 @@ class KubernetesRequestAttemptsExecutor(KubernetesRequestTerminationExecutor):
             "late_delivery_verified":projected.get("late_delivery_verified") is True,
             "automatic_retry_verified":False,"request_attempt_scope_complete":False}
         # REQ-12 activation_* from the original engine records (2026-12-04 user decision).
-        values.update(project_activation(projected,summary["trials"],gap=bool(ctx._termination_gap)))
+        values.update((sglang_attempts.project_activation if sglang else project_activation)(
+            projected,summary["trials"],gap=bool(ctx._termination_gap)))
         summary["captured"]=packet is not None
         normal={"attempted":bool(bycase.get("normal-first",{}).get("attempted")),
             "succeeded":all(bycase.get(c,{}).get("normal_shape_verified") for c in CASES[:2]) if bycase else None,

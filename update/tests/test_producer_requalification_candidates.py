@@ -185,10 +185,13 @@ def test_review_file_keeps_candidates_out_of_every_product_path(tmp_path):
     assert not (qualification.ASSETS / candidate['evidence_file']).exists()
     # 2026-12-08 first registration (924f9289): the live registry holds exactly the eight requalify-e861976d3e6a rows
     # (two images x four producer keys), all DECLARED and unauthenticated; the synthetic candidate row is not among them.
+    # 2026-12-15 REQ-10 re-registration (requalify-fed50ee708c1) adds two runner_consumption rows of the new
+    # identity; the eight earlier rows stay as history.
     live_rows = registry.load_registry()
-    assert len(live_rows) == 8 and row not in live_rows
+    assert len(live_rows) == 10 and row not in live_rows
     assert sorted((r['image'], r['producer_key']) for r in live_rows) == sorted(
-        (image, key) for image in (IMAGE_030, IMAGE_031) for key in registry.PRODUCER_KEYS)
+        [(image, key) for image in (IMAGE_030, IMAGE_031) for key in registry.PRODUCER_KEYS]
+        + [(image, 'runner_consumption') for image in (IMAGE_030, IMAGE_031)])
     assert all(r['data_origin'] == 'DECLARED' and r['producer_authenticated'] is False for r in live_rows)
     assert row['qualification_export_sha256'] not in {r['qualification_export_sha256'] for r in live_rows}
     empty = tmp_path / 'empty-registry.json'

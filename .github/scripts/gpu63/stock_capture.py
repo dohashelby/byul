@@ -3,7 +3,7 @@
 vLLM keeps its reviewed wrapper launch and sensor overlay checks. A release row that admits the stock-only
 campaign (SGLang 0.5.22·0.5.23, 2026-12-13; `stock_admission`) is rendered and checked from that row's own
 launch (`render_stock_side`, `_check_release_stock_engine`) and reads its installed version from the row's
-`installed_package` (`version_program`).
+`installed_package` (`version_program`, `release_version_program` for the supply window Pods).
 """
 from __future__ import annotations
 
@@ -115,16 +115,30 @@ def stock_admission(release):
     """The stock-campaign admission of the exact release row (2026-12-13), or None.
 
     A row that carries `stock_campaign` (SGLang 0.5.22·0.5.23) runs the campaign on that row's stock launch
-    only: no guard sensor, callback session, startup trace, overlay or supply window. Every vLLM row has none,
-    so the vLLM sensor-carrying campaign path is unchanged.
+    only: no guard sensor, callback session, startup trace or overlay. Its supply window runs only the checks
+    the row names in `supply_window` (user decisions 2026-12-15 and 2026-12-17: every SGLang window check): their role probes boot
+    or load the engine in separate owned Pods, never in the served one. Every vLLM row has no admission, so the
+    vLLM sensor-carrying campaign path is unchanged.
     """
     admission = (release_row(release) or {}).get("stock_campaign")
     if admission is None:
         return None
+    window = admission.get("supply_window", []) if type(admission) is dict else None
     if (type(admission) is not dict or admission.get("schema") != STOCK_ADMISSION_SCHEMA
-            or type(admission.get("executors")) is not list or type(admission.get("engine_records")) is not dict):
+            or type(admission.get("executors")) is not list or type(admission.get("engine_records")) is not dict
+            or type(window) is not list or any(type(check) is not str for check in window)
+            or len(set(window)) != len(window)):
         raise ValueError("MAIN_STOCK_ADMISSION_INVALID")
     return deepcopy(admission)
+
+
+def release_version_program(release):
+    """The installed-version reader of `release`: its row's `installed_package`, else `VERSION_PROGRAM`.
+
+    Every vLLM row declares no package location, so vLLM keeps `VERSION_PROGRAM` unchanged.
+    """
+    package = (release_row(release) or {}).get("installed_package")
+    return VERSION_PROGRAM if package is None else version_program(package)
 
 
 def pinned(path, digest, limit=CAP):
@@ -636,14 +650,34 @@ def _launch_addition(row, key, code):
     return list(value["args"]), dict(value["environment"])
 
 
-def release_request_logging_declaration(row):
+def release_request_logging_declaration(row, release=None):
     """The campaign's test-only request logging (OBS-09, 2026-12-04) in the release row's own spelling.
 
-    `profile` is None: no reviewed native log contract exists for this release, so OBS-09 does not admit
-    the declaration as one (its own gap); the declaration records exactly what the launch adds.
+    `profile` names the reviewed native log contract of the exact release (`release`: engine, version,
+    image) when one exists and its launch arguments and environment equal the row's (2026-12-18, SGLang
+    request log contract). Otherwise it is None and OBS-09 does not admit the declaration as one (its own
+    gap). The declaration records exactly what the launch adds either way.
     """
     args, environment = _launch_addition(row, "request_logging", "MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
-    return {"schema": REQUEST_LOGGING_SCHEMA, "profile": None, "args": args, "environment": environment}
+    return {"schema": REQUEST_LOGGING_SCHEMA, "profile": _release_log_contract_profile(release, args, environment),
+            "args": args, "environment": environment}
+
+
+def _release_log_contract_profile(release, args, environment):
+    """The reviewed native log contract profile of `release` whose launch is exactly `args`/`environment`, or None."""
+    if type(release) is not dict:
+        return None
+    from guard.adapters.engine_provider import get_provider
+    try:
+        contract = get_provider(release.get("engine", "vllm")).evidence_contract(
+            "native_log_contract", release["image"], release["version"])
+        launch = contract.get("launch") if type(contract) is dict else None
+        if (type(launch) is not dict or launch.get("args") != args or contract.get("environment") != environment
+                or type(contract.get("profile")) is not str):
+            return None
+        return contract["profile"]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 def release_responses_store_declaration(row):
@@ -700,8 +734,9 @@ def render_stock_side(host_root, run, release, model, *, collection_probe=False,
     if (type(directories) is not list or not directories or len(set(directories)) != len(directories)
             or any(type(name) is not str or not _CACHE_DIRECTORY.fullmatch(name) for name in directories)):
         raise ValueError("MAIN_RELEASE_CACHE_DIRECTORIES_INVALID")
-    additions = [declare(row) for wanted, declare in ((request_logging, release_request_logging_declaration),
-                                                      (responses_store, release_responses_store_declaration)) if wanted]
+    additions = [declare(row) for wanted, declare in (
+        (request_logging, lambda selected: release_request_logging_declaration(selected, release)),
+        (responses_store, release_responses_store_declaration)) if wanted]
     extra = [arg for addition in additions for arg in addition["args"]]
     raw, probe_raw, metadata = lab.render(
         UPDATE / "tests/fixtures/aws-handoff-20261026", generation=generation, profile="reference",

@@ -44,6 +44,19 @@ def _token_ids(value, maximum):
             and all(type(token) is int and token >= 0 for token in value))
 
 
+def prompt_ids_location(env):
+    """Where the side's release carries the consumed prompt token IDs in a chat answer (provider data, 2026-12-18).
+
+    `response` (vLLM, and any engine without a provider) or `choice` (the single choice, SGLang).
+    """
+    from guard.adapters.engine_provider import get_provider
+    try:
+        provider = get_provider(env.engine.name)
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return "response"
+    return provider.prompt_token_ids_location(env.engine.version)
+
+
 class TemplateValidationExecutor(HttpCheckExecutor):
     name = "template_validation"
     version = "0.4.1"
@@ -198,6 +211,22 @@ class TemplateValidationExecutor(HttpCheckExecutor):
                             "outcome": result["outcome"], "capture": capture_metadata(result)})
             return result
 
+        # Release data (2026-12-18): whether `/tokenize` `max_model_len` is the served window (SGLang reports the
+        # tokenizer limit, as REQ-09 already reads it) and where the chat answer carries the consumed prompt token
+        # IDs (vLLM: the response object; SGLang: its single choice). vLLM keeps both of its checks unchanged.
+        from .engine_record_absence import served_window, window_reported
+        served = served_window(ctx.env)
+        location = prompt_ids_location(ctx.env)
+
+        def consumed_ids(value):
+            if type(value) is not dict:
+                return None
+            if location == "choice":
+                choices = value.get("choices")
+                return (choices[0].get("prompt_token_ids") if type(choices) is list and len(choices) == 1
+                        and type(choices[0]) is dict else None)
+            return value.get("prompt_token_ids")
+
         def tokenize(label, messages, extra=None, *, raw=False):
             nonlocal token_budget_used
             body = {"model": ctx.env.model.id, "add_special_tokens": False, "return_token_strs": False}
@@ -211,7 +240,7 @@ class TemplateValidationExecutor(HttpCheckExecutor):
             if (response.get("outcome") != 200 or error or not _token_ids(value.get("tokens"), settings["max_probe_tokens"])
                     or type(value.get("count")) is not int or value["count"] != len(value["tokens"])
                     or type(value.get("max_model_len")) is not int or value["max_model_len"] <= 0
-                    or value["max_model_len"] != target_launch.get("max_model_len")):
+                    or not window_reported(value, target_launch.get("max_model_len"), served)):
                 gaps.append(f"{label}: complete tokenized input and exact token count unavailable")
                 return None, response
             token_budget_used += len(value["tokens"])
@@ -230,7 +259,7 @@ class TemplateValidationExecutor(HttpCheckExecutor):
             response = send(label, "/v1/chat/completions", body)
             state = control_state(response, ctx.env.model.id, "/v1/chat/completions")
             value, error = json_body(response)
-            ids = value.get("prompt_token_ids") if not error else None
+            ids = consumed_ids(value) if not error else None
             if state == "pass":
                 usage = value.get("usage", {})
                 if (len(value["choices"]) != 1 or usage.get("completion_tokens", 0) > settings["max_output_tokens"]
@@ -358,7 +387,7 @@ class TemplateValidationExecutor(HttpCheckExecutor):
                 value, error = json_body(response)
                 applied = bool(not error and changed is not None and before is not None
                                and changed["tokens"] != before["tokens"]
-                               and value.get("prompt_token_ids") == changed["tokens"]
+                               and consumed_ids(value) == changed["tokens"]
                                and control_state(response, ctx.env.model.id, "/v1/chat/completions") == "pass")
             if applied and values["request_template_override_allowed"] is False:
                 violations.append(f"request {name} override changed the actually consumed prompt tokens")

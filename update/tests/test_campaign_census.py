@@ -61,8 +61,12 @@ def test_one_boot_campaign_scope_is_45_checks_and_43_on_a_single_gpu():
     assert values["REQ-06"]["stored_origins"] == ["direct"]
     # The fictional VE-NURI test enterprise (2026-12-02) approves exactly its running and candidate images,
     # and since 2026-12-11 also the pinned 0.32.0 and 0.33.0 release images (the non-MVP pair run), and since
-    # 2026-12-13 the pinned SGLang 0.5.22 and 0.5.23 release images (the SGLang pair run).
-    assert campaign.ENTERPRISE_DECISIONS[-1].name == "mvp-enterprise-policy-20261213.json"
+    # 2026-12-13 the pinned SGLang 0.5.22 and 0.5.23 release images (the SGLang pair run). The 2026-12-18 amendment
+    # adds only SGLang-scoped OBS-09 values, so these (unscoped) values are unchanged.
+    assert campaign.ENTERPRISE_DECISIONS[-1].name == "mvp-enterprise-policy-20261218.json"
+    assert values["OBS-09"] == {"collector_profile": "guard-vllm-native-info-v1",
+                                "required_trusted_fields": ["process", "level", "source"],
+                                "client_request_id_trust": "untrusted_correlation"}
     assert [d.rsplit(":", 1)[1][:8] for d in values["SUP-04"]["approved_image_digests"]] == [
         "5f5e5352", "a4a4c043", "6ee13335", "91ee972a", "5fc09edb", "f7876bef"]
 

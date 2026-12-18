@@ -81,6 +81,13 @@ def packet_for(request, result, digest):
             "change": change, "rows": rows}
 
 
+def gap_code(result):
+    """The cause code a probe result names for publishing no rows (`evidence.gap_code`), or None."""
+    evidence = result.get("evidence") if type(result) is dict else None
+    code = evidence.get("gap_code") if type(evidence) is dict else None
+    return code if type(code) is str and re.fullmatch(r"[A-Z][A-Z0-9_]{0,117}", code) else None
+
+
 def last_observation(path):
     with path.open("rb") as stream:
         stream.seek(max(0, path.stat().st_size - 2 * 1024 * 1024))
@@ -94,6 +101,25 @@ def last_observation(path):
     return None
 
 
+def native_case(cid, tools=None):
+    """Whether this case's role session is the native lifecycle sensor (`NATIVE_CASES`).
+
+    The bundle's engine profile row of the check may name another prepared input (2026-12-17: an
+    engine without the product's native file-read sensor, `prepared: lifecycle`); outside a bundle,
+    or without such a row, `NATIVE_CASES` decides as before.
+    """
+    if cid not in NATIVE_CASES:
+        return False
+    tools = TOOLS if tools is None else Path(tools)
+    selection = tools / "supply-engine.json"
+    if not selection.is_file():
+        return True
+    engine = json.loads(selection.read_bytes())["engine"]
+    rows = json.loads((tools / "supply_engine_profiles.json").read_bytes())["engines"].get(engine)
+    row = rows.get(cid) if type(rows) is dict else None
+    return type(row) is not dict or row.get("prepared", "native17") == "native17"
+
+
 def probe_command(request, case_dir):
     cid = request["check_id"]
     reason = RETAINED_ONLY.get((cid, request["role"]))
@@ -103,9 +129,13 @@ def probe_command(request, case_dir):
            "--role", request["role"], "--work-dir", str(case_dir)]
     if cid not in ("LIF-02", "PLT-05", "SUP-11"):
         cmd += ["--model-root", "/models"]
-    if cid == "SUP-05" and "native_session" not in request:
+    native = native_case(cid)
+    if cid == "SUP-05" and native and "native_session" not in request:
         raise ValueError("NATIVE_SESSION_REQUIRED")
-    if cid in NATIVE_CASES and "native_session" in request:
+    if cid in NATIVE_CASES and not native and "native_session" in request:
+        # The engine has no native sensor for this case: a native session would bind nothing.
+        raise ValueError("NATIVE_SESSION_UNEXPECTED")
+    if cid in NATIVE_CASES and native and "native_session" in request:
         if (request["native_session"] != request["session"]
                 or not re.fullmatch("[0-9a-f]{64}", request["native_manifest_sha256"])):
             raise ValueError("NATIVE_SESSION_BINDING_CHANGED")
@@ -152,6 +182,9 @@ def run(request):
         write_once(slot / "boot-record.json", raw)
         write_once(receipt_dir / "boot-record.json", raw)
         receipt.update(published=True, record_sha256=sha256(raw).hexdigest(), row_count=len(packet["rows"]))
+    elif gap_code(result) is not None:
+        # The probe named why it has no record (a profile-declared cause, 2026-12-15); a diagnostic only.
+        receipt["gap_code"] = gap_code(result)
     write_once(receipt_dir / "producer-receipt.json", encoded(receipt))
     return {k: v for k, v in receipt.items() if k != "raw_result"}
 

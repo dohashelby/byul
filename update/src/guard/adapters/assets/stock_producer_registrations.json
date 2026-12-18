@@ -246,6 +246,62 @@
     "runner": "v1"
    },
    "version": "0.31.0"
+  },
+  {
+   "data_origin": "DECLARED",
+   "engine": "vllm",
+   "image": "docker.io/vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40",
+   "independent_basis": [
+    "outer_http_response"
+   ],
+   "negative_controls": {
+    "missing_record_incomplete": true,
+    "tampered_observer_source_refused": true
+   },
+   "positive_cases": {
+    "in_bounds_values_consumed": true,
+    "join_exactly_one_fingerprint": true
+   },
+   "producer": {
+    "name": "guard-engine-callback-runner-consumption",
+    "source_sha256": "d8b104c6ce0c08bf0436b1719d2c11bd887c9d50087bad67b9236531db2bbe51",
+    "version": "1"
+   },
+   "producer_authenticated": false,
+   "producer_key": "runner_consumption",
+   "qualification_export_sha256": "7fa78a3c2d14408203c148981ef77bb179e699392a6d5cd1b4a40b3555192e1a",
+   "qualification_review_sha256": "13c9d816af6a0da36d3d3bdd4968c4833932dcaca791bdbbb3758903fdba4d30",
+   "schema": "guard-stock-producer-registration/1",
+   "scope": "v1-runner-received-and-sampler-applied-values",
+   "version": "0.30.0"
+  },
+  {
+   "data_origin": "DECLARED",
+   "engine": "vllm",
+   "image": "docker.io/vllm/vllm-openai@sha256:a4a4c0437bf7240089da5f08aa370c4aee17ae5290f7a3b468825ee26c4c3a6b",
+   "independent_basis": [
+    "outer_http_response"
+   ],
+   "negative_controls": {
+    "missing_record_incomplete": true,
+    "tampered_observer_source_refused": true
+   },
+   "positive_cases": {
+    "in_bounds_values_consumed": true,
+    "join_exactly_one_fingerprint": true
+   },
+   "producer": {
+    "name": "guard-engine-callback-runner-consumption",
+    "source_sha256": "d8b104c6ce0c08bf0436b1719d2c11bd887c9d50087bad67b9236531db2bbe51",
+    "version": "1"
+   },
+   "producer_authenticated": false,
+   "producer_key": "runner_consumption",
+   "qualification_export_sha256": "c80d406906872c8d53f4a1437aca883723836519c12bf50b4f380fef95244a3f",
+   "qualification_review_sha256": "3eee01e69fd8703d7b19230d0bf5d1d6d1cb5b5c87d7ce02b6ed34d757d4c43b",
+   "schema": "guard-stock-producer-registration/1",
+   "scope": "v1-runner-received-and-sampler-applied-values",
+   "version": "0.31.0"
   }
  ]
 }

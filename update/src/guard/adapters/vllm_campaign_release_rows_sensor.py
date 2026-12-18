@@ -4,7 +4,9 @@ The /8 base and the release rows of one catalog release (rendered release-rows
 template) carry the observers listed in SPEC['members'], each configured with that
 release's exact rows, in list order:
 - campaign variants (/41, /42; 2026-11-30 user decision A): initialization (/14),
-  profiler (/15) and termination (/23), the 0.31.0 /38 stacking order;
+  profiler (/15), termination (/23) and the REQ-12 output delivery member last, the
+  0.31.0 /38 stacking order. The output member adds no source pin (its rows are empty):
+  the release row already pins vllm.v1.engine.output_processor;
 - stream variants (/43, /44): the /12 stream observer alone, as 0.31.0 runs /12 over /8.
 Each member file is installed unchanged and loaded from its exact pinned bytes listed
 in SPEC['files']. The shipped /37·/38 composite bytes are not touched. No engine
@@ -20,7 +22,8 @@ import types
 SPEC = None
 ROOT = '/guard-lifecycle'
 MEMBER_FILES = {'initialization': 'guard_lifecycle_initialization.py', 'profiler': 'guard_lifecycle_profiler.py',
-                'termination': 'guard_lifecycle_termination.py', 'stream': 'guard_lifecycle_stream.py'}
+                'termination': 'guard_lifecycle_termination.py', 'stream': 'guard_lifecycle_stream.py',
+                'output': 'guard_lifecycle_output.py'}
 _BASE = None
 
 

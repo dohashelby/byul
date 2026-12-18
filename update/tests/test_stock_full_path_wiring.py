@@ -239,10 +239,14 @@ def test_live_registry_covers_only_the_qualified_stock_v1_scope_and_an_empty_reg
         tmp_path, monkeypatch, overlay):
     # 2026-12-08 first registration (924f9289): the live registry is no longer empty. It holds the
     # eight requalify-e861976d3e6a rows (0.30.0·0.31.0 x four producer keys), all DECLARED and unauthenticated.
+    # 2026-12-15 REQ-10 re-registration: plus two runner_consumption rows of the new identity
+    # (requalify-fed50ee708c1); the earlier rows stay as history.
     live = registry.load_registry()
     assert sorted((row['version'], registry.normalize_image(row['image']), row['producer_key']) for row in live) == sorted(
-        (version, registry.normalize_image(image), key)
-        for version, image in (('0.30.0', IMAGE_030), ('0.31.0', IMAGE)) for key in registry.PRODUCER_KEYS)
+        [(version, registry.normalize_image(image), key)
+         for version, image in (('0.30.0', IMAGE_030), ('0.31.0', IMAGE)) for key in registry.PRODUCER_KEYS]
+        + [(version, registry.normalize_image(image), 'runner_consumption')
+           for version, image in (('0.30.0', IMAGE_030), ('0.31.0', IMAGE))])
     assert all(row['data_origin'] == 'DECLARED' and row['producer_authenticated'] is False for row in live)
     # REQ-19 on this image is registered by exactly the 0.31.0 v1_kernel_graph row, only for its qualified mode.
     result = registry.registration('REQ-19', IMAGE, cudagraph_mode='FULL_AND_PIECEWISE')

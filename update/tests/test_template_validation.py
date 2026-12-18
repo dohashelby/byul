@@ -100,6 +100,8 @@ class World:
         status = 200
         if request["url"].endswith("/tokenize"):
             value = {"count": len(tokens), "tokens": tokens, "max_model_len": self.context}
+            if self.changes.get("sglang_shape"):
+                value["max_model_len"] = 32768  # SGLang reports the tokenizer's own limit here (2026-12-14).
             if self.changes.get("bad_count"):
                 value["count"] += 1
         else:
@@ -126,6 +128,8 @@ class World:
                     value.pop("prompt_token_ids")
                 if self.changes.get("different_consumed_ids"):
                     value["prompt_token_ids"] = [token + 1 for token in tokens]
+                if self.changes.get("sglang_shape") and "prompt_token_ids" in value:
+                    value["choices"][0]["prompt_token_ids"] = value.pop("prompt_token_ids")  # SGLang: per choice.
             if rid == "overbound" and self.changes.get("unrelated_400"):
                 status, value = 400, self.error("wrong model", "model")
             if rid == "after" and self.changes.get("after_error"):
@@ -135,14 +139,15 @@ class World:
                  "outcome": status, "body": raw, "body_bytes": 1_000_000 if self.changes.get("truncated") else len(raw)}]
 
 
-def run(tmp_path, world=None, values=None, cfg=None, definition=None, target_change=None, env_version="0.31.0"):
+def run(tmp_path, world=None, values=None, cfg=None, definition=None, target_change=None, env_version="0.31.0",
+        env_name="vllm"):
     world = world or World()
     data = target(world.context)
     if target_change:
         target_change(data)
     path = tmp_path / "target.json"
     path.write_text(json.dumps(data), encoding="utf-8")
-    env = environment(engine={"name": "vllm", "version": env_version, "image_digest": IMAGE}, model={"id": "fixture-model"})
+    env = environment(engine={"name": env_name, "version": env_version, "image_digest": IMAGE}, model={"id": "fixture-model"})
     executor = TemplateValidationExecutor({**settings(), **(cfg or {}), "target": str(path)},
                                           docker=world, container_probe=world.probe, environ={})
     draft = executor.run(definition or check(), env, deepcopy(VALUES if values is None else values),
@@ -354,3 +359,28 @@ def test_unsupported_functional_scope_is_not_silently_rewritten(tmp_path, change
     with pytest.raises(ValueError):
         run(tmp_path, world, definition=CheckDef.model_validate(raw))
     assert not world.calls and world.inspections == 0
+
+
+def test_an_sglang_release_reads_the_choice_ids_under_its_tokenizer_limit(tmp_path):
+    """SGLang (2026-12-18): `/tokenize` reports the tokenizer limit and the chat answer carries the consumed
+    prompt token IDs per choice (release data); the same boundary search and counts as vLLM follow."""
+    draft, _ = run(tmp_path, World(sglang_shape=True), env_name="sglang", env_version="0.5.23",
+                   target_change=lambda data: data.update(observed_version="0.5.23"))
+    counts = draft.observations["rendered_input_token_counts"].value
+    assert counts["before"] > 0 and counts["boundary"] == 31 and counts["overbound"] == 32
+
+
+def test_a_vllm_release_keeps_its_served_window_and_top_level_ids(tmp_path):
+    # The SGLang-shaped answers do not satisfy the vLLM release data: no token count is admitted.
+    draft, _ = run(tmp_path, World(sglang_shape=True))
+    assert not (draft.observations["rendered_input_token_counts"].value or {}).get("boundary")
+
+
+def test_release_data_names_the_prompt_token_ids_place():
+    from guard.adapters.engine_provider import get_provider
+    from guard.executors.template_validation import prompt_ids_location
+    for version in ("0.5.22", "0.5.23"):
+        assert get_provider("sglang").prompt_token_ids_location(version) == "choice"
+        assert prompt_ids_location(environment(engine={"name": "sglang", "version": version})) == "choice"
+    for version in ("0.30.0", "0.31.0", "0.32.0", "0.33.0"):
+        assert get_provider("vllm").prompt_token_ids_location(version) == "response"

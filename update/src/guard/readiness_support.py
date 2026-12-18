@@ -57,6 +57,26 @@ _COMMON_LIMIT = (
 REVIEWED_DEFERRED_CASES = {"LIF-10", "OBS-01", "PLT-12"}
 
 
+def _native_log_policy(adapter, env):
+    """(collector profile, trusted fields, launch logging profile) OBS-09 compares the policy with.
+
+    The reviewed native log contract of the exact image/version selects its collection profile
+    (`adapters/native_log_profiles.py`, 2026-12-18); without one the fixed native INFO reference
+    collector constants apply, as before. The support row's own contract presence checks below stay
+    separate lookups.
+    """
+    from guard.adapters import engine_provider
+    from guard.adapters.native_log_profiles import collection_profile
+    try:
+        profile = collection_profile(engine_provider.evidence_contract(
+            adapter, "native_log_contract", env.engine.image_digest, env.engine.version))
+    except Exception:
+        profile = None
+    if profile is None:
+        return LOG_PROFILE, TRUSTED_FIELDS, "request-info-v1"
+    return profile.collector_profile, profile.trusted_fields, profile.contract_profile
+
+
 def validate_reviewed_declared_policy(check, values):
     """Validate the supplied POL for a reviewed candidate whose target does not yet exist."""
     from guard.executors import credential_copy_contract, kubernetes_request_termination, observation_contract
@@ -376,9 +396,10 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
                     unsupported("valid result-binding or request-ID trust policy exceeds originating-connection/untrusted-correlation support", policy_scope=True)
                 row["limitations"].append("generated output has no independent binding oracle; input projection success cannot establish overall security PASS")
             else:
-                if (values.get("collector_profile") != LOG_PROFILE
+                log_profile, log_fields, _ = _native_log_policy(adapter, env)
+                if (values.get("collector_profile") != log_profile
                         or values.get("client_request_id_trust") != "untrusted_correlation"
-                        or set(values.get("required_trusted_fields", [])) - set(TRUSTED_FIELDS)):
+                        or set(values.get("required_trusted_fields", [])) - set(log_fields)):
                     unsupported("valid collector/trust/field policy exceeds the fixed native INFO reference collector", policy_scope=True)
                 row["limitations"].append("source identity and exact trial events need runtime verification; enterprise collector/SIEM coverage is unverified")
             image, version = env.engine.image_digest, env.engine.version
@@ -427,7 +448,7 @@ def assess_check_support(pack, env, policy, cfg: dict, *, selected_check_ids: It
                 if provider.template_profile().get("sha256") not in values.get("allowed_template_sha256", []):
                     row["limitations"].append("the selected fixed template is outside the unchanged policy allowlist; a runtime violation may be observed")
             elif executor == "log_integrity":
-                if launch.get("logging_profile") != "request-info-v1":
+                if launch.get("logging_profile") != _native_log_policy(adapter, env)[2]:
                     unsupported("the fixed native INFO logging launch profile is absent or unsupported")
         elif executor == "input_validation":
             if request_field_probe.supported(check) or profile == REUSED_MATRIX:

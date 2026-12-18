@@ -1,0 +1,40 @@
+{
+  "upstream_repository": "https://github.com/sgl-project/sglang",
+  "upstream_version": "v0.5.22",
+  "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+  "license_file": "LICENSE",
+  "license_note": "LICENSE is a byte copy of ../SGLANG-LICENSE.txt, the LICENSE member of the v0.5.22 archive sglang0522-termination-source.zip (Apache-2.0).",
+  "files": [
+    {
+      "file": "python/sglang/srt/environ.py",
+      "size": 113688,
+      "sha256": "80017ce7326d2af4d331518f1c3a3d24f1a379c8193f59b2ffabd54017c21441"
+    },
+    {
+      "file": "python/sglang/srt/platforms/__init__.py",
+      "size": 7733,
+      "sha256": "67b2ead299b6ff10f1871f1522967819c91a66b6ad4d51162598ea0a0b230806"
+    },
+    {
+      "file": "python/sglang/srt/plugins/__init__.py",
+      "size": 5037,
+      "sha256": "3a975a73f1a7887e68c81ea7a2530250597ac8ae978efc0b0f70f038a99a3164"
+    },
+    {
+      "file": "python/sglang/srt/plugins/hook_registry.py",
+      "size": 16254,
+      "sha256": "0144d8c3e5ee294322894f88b8ad3bd49edad15c124650e4e834d0366815dc7d"
+    },
+    {
+      "file": "python/sglang/srt/utils/log_utils.py",
+      "size": 2203,
+      "sha256": "aa0c540a2c171c54412ab07655705fd057feeef9c45e67b0fc5f30dcedb066f7"
+    },
+    {
+      "file": "python/sglang/srt/utils/request_logger.py",
+      "size": 12002,
+      "sha256": "d251e50b83fc6bd5723676d3b04114ea38780ccbfa81a3179835c334d1e01463"
+    }
+  ],
+  "modifications": "Files retained unchanged (verbatim tag source bytes). Used by the SUP-10 supply-window probe tests as the loader files of a fake installed sglang package; the other package modules are test stand-ins written by the test. python/sglang/srt/utils/log_utils.py and python/sglang/srt/utils/request_logger.py (added 2026-12-18) are the OBS-09 request log formatter and writer pinned by adapters/assets/sglang_native_log_contract_rows.json; tests/test_sglang_native_log_rows.py recomputes their pins and reviewed spans."
+}

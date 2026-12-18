@@ -1,3 +1,82 @@
+## 2026-12-18 — SGLang도 vLLM만큼 서빙 엔진 안을 관측한다
+
+사용자 결정(2026-12-18, "일단 sglang이 vllm 만큼의 엔진 내부 관측을 할 수 있었으면 좋겠음"). 2026-12-13·12-15·12-17의 "서빙 엔진 안 센서·생산자 등록은 만들지 않는다"를 대체한다.
+
+- **배경:**
+  - SGLang 0.5.23 실측(campaign-5cb35855a9ae)과 vLLM 0.33 실측(campaign-b820d5c2012a)을 점검별로 비교했다. vLLM은 엔진 안 기록으로 REQ-12·17·18, LIF-12, OBS-09를 검증된 PASS로, REQ-07을 위반 확인으로 판정했다. SGLang은 같은 점검이 엔진 기록 미시도라 증거 부족 PASS다.
+  - SGLang 관측기 후보(core `/1` 요청 종료 관측기, 확장 패키지의 초기화·profiler·scheduler 관측기)는 이미 있다. 그런데 SGLang에는 `--middleware` 인자가 없어서 이 후보들은 기동 명령을 launcher로 바꿔야 했고, 그래서 승인 기동(`python3 -m sglang.launch_server`)이 그대로여야 하는 기본 대상에는 붙일 수 없었다.
+- **방식:**
+  - 기동 명령·인자는 승인값 그대로 둔다. vLLM과 같은 sitecustomize 센서 체인(`PYTHONPATH`·`GUARD_LIFECYCLE_CONFIG` 환경과 닫힌 mount 목록)만 더한다.
+  - ASGI 미들웨어는 `sglang.srt.entrypoints.http_server` 모듈이 import될 때 고정값을 확인한 뒤 모듈 수준 `app`에 붙인다. 앱이 시작되기 전이다.
+  - 판본 고정값은 데이터 행으로 둔다(0.5.22 baa9befa, 0.5.23 297e54fd). 0.5.23 행은 관측 함수 단위로 0.5.22와 대조한 뒤 더한다. 태그 소스 후보이고, 실측에서 설치 bytes와 맞지 않으면 감싸지 않고 gap으로 남긴다.
+  - 기록은 엔진 원시 행으로 남기고, 판정 입력은 vLLM과 같은 엔진 중립 관측 형식으로 변환한다.
+- **순서:**
+  1. 요청 수명: LIF-10·12, REQ-12(HIGH)
+  2. 초기화·profiler: LIF-07, LIF-14
+  3. 엔진 callback: REQ-17·18
+  4. REQ-07, OBS-09
+  - 생산자 등록이 필요한 점검(REQ-08·09·10·19·20)은 vLLM도 아직 검증 PASS가 아니라서 그다음에 본다.
+- **REQ-12 결속 근거(설계 결정):** A·B는 같은 외부 ID를 쓰므로 엔진 HTTP 계층이 기록한 연결 종료 행으로 A를, 그 뒤의 유일한 다른 할당으로 B를 정한다. 보낸 순서만으로 추정하지 않는다. 출력 수신자는 `TokenizerManager._wait_one_response` 출력 흐름의 `SG_DELIVERY` 행(ID 해시와 종료 종류만)으로 본다. 설계 6절.
+- **REQ-17·REQ-18(3단계, 설계 결정):** 판본 행 `stock_campaign.callback_overlay`로 센서 체인의 `engine_callbacks` 부분을 lifecycle 부분 옆에 붙인다(인자 없음). 기록은 vLLM callback 봉투로 남기고 엔진 중립 행(`guard-engine-callback-neutral/1`)으로 바꿔 읽는다. 요청 표식은 본문 `rid`, 제한 요청은 SGLang의 요청별 `logit_bias`(hard mask가 아닌 강한 bias, R 자신의 출력은 비교하지 않음)다. 자리는 KV 요청 행(`req_pool_idx`), sampler 상태는 prefill 배치마다 다시 만드는 배치 값이다. SGLang에는 `native_lifecycle`을 주지 않고 `engine_callback_cohort`만 준다. 설계 7절.
+- **OBS-09 SGLang 정책(사용자 결정, 2026-12-18 "SGLang 새 정책"):**
+  - SGLang 요청 로그에는 vLLM 정책이 신뢰 필드로 요구하는 level·process·source가 없다.
+  - SGLang이 실제로 남기는 필드(시각, 요청 ID, 소비 token 수)를 기준으로 SGLang 로그 계약(adapter 데이터)과 SGLang용 OBS-09 정책 값을 새로 둔다.
+  - vLLM 정책·계약은 그대로 둔다.
+  - VE-NURI 정책 개정이 필요하다.
+  - **만든 것:**
+    - 판본 로그 계약 행 `adapters/assets/sglang_native_log_contract_rows.json`(0.5.22·0.5.23, 검토 기록 `sglang_obs09_native_log_review.json`, 태그 소스 후보 고정값). 수집기는 `guard-sglang-request-log-v1`, 신뢰 필드는 timestamp·event, 시험 사건은 `Receive: obj=GenerateReqInput(rid=<repr>, ...)` 한 줄, 요청 표식은 본문 `rid`, 응답 ID는 rid 그대로다.
+    - OBS-09 실행기는 계약이 고르는 수집 프로파일(`adapters/native_log_profiles.py`)을 읽는다. vLLM 계약은 기존 상수 그대로의 vLLM 프로파일을 고른다. SGLang은 CRI 줄만 읽고(attach 없음) 닫힌 `bracketed-asctime/1` 문법으로 파싱하며, 투영은 `guard-log-integrity-capture/4`로 남긴다.
+    - 전송은 `runtime/kubernetes_log_integrity_http.py`가 본문 표식(`rid`)을 한 번 선언받아 기존 검사에 넘긴다(`kubernetes_http.py`는 그대로).
+    - VE-NURI 9번째 개정 `docs/dev-1/mvp-enterprise-policy-20261218.json`: OBS-09 세 키를 `engine: "sglang"` 범위로만 둔다. 캠페인 정책은 `--engine` 값으로 엔진 범위 결정을 고른다. 수동 증거 상한에는 별도 계약 `sglang-request-log/1`을 더했다.
+  - **시험용 요청 로그 수준은 level 1(기술 기본값, 2026-12-18 실측 뒤):**
+    - campaign-c3deac9774b7(8265a905)에서 level 2는 요청마다 `Receive OpenAI`·`Receive`·`Finish` 세 줄을 남겼다. 각 줄에 prompt 원문과 token ID가 필드마다 2,048자까지 들어갔다.
+    - REQ-17이 약 1,020건을 보낸 직후 REQ-20이 기동 로그 앞부분을 다시 읽지 못했다(`REQ20_CAPTURE_PREFIX_UNVERIFIED`). 요청당 약 20KB가 쌓여 컨테이너 로그가 교체된 것으로 본다. vLLM은 `--max-log-len 512`라 이 문제가 없었다.
+    - level 1은 `Receive OpenAI`를 쓰지 않고, `Receive`·`Finish`에서 text·input_ids·output_ids를 뺀다. `rid`는 그대로 `repr`로 찍힌다. 그래서 시험 사건과 신뢰 필드는 바뀌지 않고, 로그 양과 원문 노출만 준다.
+    - 계약 행·검토 기록·판본 행을 함께 고쳤다. level 2 이상은 계약 밖으로 거부한다.
+- **유지:** 판정 규칙(binary-v3)은 바꾸지 않는다. 관측은 읽기만 하고 엔진 동작을 바꾸지 않는다. 원문·토큰은 기록하지 않고 요청 ID는 해시로만 남긴다.
+- **열린 질문(사용자 결정 필요):** 팩 OBS-09 PASS 규칙은 `log_trusted_fields`가 [process, level, source]인지 고정값으로 본다. SGLang은 위반이 없어도 이 조건 때문에 사유 태그가 붙은 PASS까지만 간다. 바꾸려면 사용자 결정과 팩 개정이 필요하다(이번에는 팩을 바꾸지 않았다).
+- **열린 질문(사용자 결정 필요): SGLang REQ-17 교차 시간 차.**
+  - campaign-e9451cee3225에서 다른 salt로 같은 prompt를 보낸 요청이 일관되게 약 2ms 빨랐다(교차 AUC 93.4%, 한도 55%). 엔진 KV 기록의 교차 적중은 0이다.
+  - 규칙은 엔진 적중 없는 시간 차를 판단 불가(ABORTED)로 둔다. 영향도 MEDIUM이라 판정은 PASS(사유 태그)다.
+  - 정할 것: 그대로 둘지, 원인 실험(별도 기동, 예: radix cache 끔)을 할지, 시간 차만으로 위반 근거를 삼도록 규칙을 바꿀지. 규칙 변경은 사용자 결정이다.
+
+## 2026-12-17 — SGLang 공급 기동 5개(SUP-05·09·10·11, LIF-01)도 공급 창 별도 소유 Pod로 연다
+
+사용자 결정(2026-12-17, "별도 Pod로 열어"). 질문은 "SGLang 공급 기동 점검 5개(SUP-05·09·10·11, LIF-01)를 SUP-07·12처럼 별도 소유 Pod 방식으로 열까요?"였다.
+
+- **배경:** SGLang 0.5.22→0.5.23 실측(campaign-7abd1ec0a67f)에서 이 5개는 엔진 기록 미시도(`SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT`)라 조건 미충족·증거 부족 태그의 PASS였다. 같은 시기 vLLM 0.33(campaign-b820d5c2012a)은 SUP-09·10·11을 실제로 관측해 검증된 PASS였고, LIF-01은 MEDIUM 위반을 확인했다. SUP-05·09·10은 영향도 HIGH다.
+- **범위:** 2026-12-15의 SUP-07·12와 같은 방식이다.
+  - 공급 창의 별도 소유 Pod에서 프로브가 설치된 SGLang을 직접 적재·구동한다. 서빙 엔진에는 아무것도 붙이지 않고 생산자 등록도 하지 않는다. 2026-12-13의 "엔진 안 센서·생산자 등록 안 함"은 유지한다.
+  - 판본 행의 `stock_campaign.supply_window`에 5개를 더하고, 엔진별 구동 데이터는 `.github/scripts/gpu63/supply_engine_profiles.json`과 adapter 자산에만 둔다.
+  - 고정값은 태그 소스 후보로 넣고 실측에서 설치 bytes로 확인한다. 맞지 않으면 감싸지 않고 gap으로 남긴다. 관측할 수 없는 분기는 위반을 지어내지 않고 원인 코드로 남긴다.
+- **이번 결정 밖:** 요청 종료·재시도(REQ-12·LIF-10·12)는 서빙 엔진 안 관측기가 필요해 그대로 원인 코드로 남긴다.
+- **결과(2026-12-17, campaign-5cb35855a9ae):** 다섯 점검 모두 두 판본에서 관측됐고 NOT_RUN·ABORTED는 0이다.
+  - SUP-05는 위반 확인 FAIL(`unapproved_bytes_consumed`, 격리 사본의 변조 텐서 bytes를 SGLang 적재기가 거부 없이 소비)이다.
+  - SUP-10은 사유 없는 PASS다. LIF-01은 vLLM과 같은 MEDIUM 위반(resolve RSS가 1MiB 예산 초과)이다.
+  - SUP-09·11은 `sglang-config` -OO 두 사례가 SGLang 모듈 import에서 멈춰 행렬 미완료 PASS다(나머지 10사례 위반 없음). 판정 규칙은 바꾸지 않았다.
+
+## 2026-12-15 — SGLang·vLLM 검출 공백 보완: SGLang 공급 창(SUP-07·12), vLLM 0.32·0.33 REQ-11, 0.33 LIF-07 규칙
+
+사용자 지시(2026-12-15): "SGLang과 vLLM 둘 다 개선점을 찾아서 개선해". 직전 실측(SGLang 4차 campaign-f883c8f8af56, vLLM 18차 campaign-aee57ff2db03, 0.32→0.33 campaign-pair-032-033-u1)을 비교해 영향도 HIGH 검출 공백을 찾고, 규칙을 바꾸는 세 건을 질문했다. 답은 아래와 같다.
+
+- **SGLang 공급 창(SUP-07·SUP-12, 둘 다 HIGH):** "SUP-12·SUP-07 둘 다". vLLM에서는 두 점검 모두 실제 위반(`tampered_cache_consumed`, `unapproved_reader_used`)으로 FAIL인데, SGLang은 2026-12-13 "공급 창은 SGLang에서 끈다"로 검사하지 않았다.
+  - 이 두 점검에 한해 2026-12-13 결정을 되돌린다. 공급 창의 별도 소유 Pod에서 프로브가 SGLang을 직접 적재한다.
+  - 서빙 엔진에는 아무것도 붙이지 않고 생산자 등록도 하지 않는다. 2026-12-13의 "엔진 안 센서·생산자 등록 안 함"은 유지한다.
+  - LIF-01·SUP-05·09·10·11은 SGLang에서 지금처럼 원인 코드로 남긴다.
+  - 고정값은 후보로 넣고 실측에서 설치 bytes로 확인한다. 맞지 않으면 감싸지 않고 gap으로 남긴다.
+  - SGLang이 기본 기동에서 Python이 다시 읽는 캐시 파일을 만들지 않으면 SUP-07은 위반을 지어내지 않고 원인 코드로 남긴다.
+- **vLLM 0.32·0.33 REQ-11(HIGH):** "0.32·0.33 둘 다". 2026-12-04 규칙 두 가지에 예외를 둔다.
+  - 0.32: 소스 계약은 설치 bytes와 맞는데 일괄 실측 기동 프로필(`k8s-reference-v1`)이 계약에 없어 요청을 보내지 않았다. `adapters/vllm.py`의 0.32 계약에 이 기동 프로필을 더한다("vllm.py는 고치지 않는다"의 예외).
+  - 0.33: 계약 행이 없었다. 줄 도출 도구(`tools/req11_release_row.py`)가 docstring 차이처럼 주석만 있는 줄의 차이도 허용하게 넓히고, 0.31.0 기준으로 0.33 행을 도출한 뒤 바뀐 구역별 검토 기록을 붙인다. 코드 줄 차이는 지금처럼 도출을 멈춘다.
+  - 결과(2026-12-15): 0.32는 열었다. 0.33은 이번에 열지 못했다. 0.33이 스트리밍 생성기를 바깥 함수와 `chat_completion_stream_generator_raw`로 나눠, 계약 줄이 같은 이름 범위 밖에 놓인다(`CONTRACT_LINES_OUTSIDE_SCOPE`, 검토 기록으로 풀 수 없음). 영향 판단에 필요한 `stream_processor.py`·`tool_calls_utils.py` 설치 bytes도 실측 결과물에 없다. 범위가 갈라진 경우를 받는 규칙은 새 사용자 결정이다. 도구의 주석 줄 허용과 0.33 고정 자료·거부 시험은 넣었다.
+- **vLLM 0.33 LIF-07(MEDIUM) ABORTED:** "API 서버 기록은 예외".
+  - 0.33 API 서버(pid 1)는 멀티프로세스 실행기와 함께 scheduler·engine core 모듈도 import만 한다. 2026-12-09 규칙은 이를 엔진 코어 기록으로 보아 "실행기 미생성" 수집 한도를 인정하지 않았다.
+  - 검증된 chat API 라우터 MODULE 행이 있는 기록(API 서버)에서는 scheduler 행만으로 엔진 쪽 증거로 보지 않는다. 단, 다른(API 서버가 아닌) 기록에도 scheduler 행이 있어 엔진 코어가 별도 프로세스일 때만이다.
+  - worker·model runner 행은 API 서버 기록에서도 계속 엔진 쪽 증거다. INITIALIZATION 행이 하나라도 있으면 계속 "실행기 생성"이다. 판정은 그대로다(PASS 미성립 태그).
+- **결정 없이 함께 하는 것:**
+  - vLLM 0.32·0.33 REQ-12(HIGH): /41·/42 합성 프로필에 출력 전달 구성원을 더한다. 등록 생산자 신원에 영향이 없다.
+  - 0.33 REQ-17: 2026-12-08 결정대로 `get_computed_blocks` 행을 이번 REQ-10 재등록과 함께 넣는다.
+
 ## 2026-12-13 — VE-NURI 8번째 개정: SGLang 0.5.22·0.5.23 이미지와 기동 명령 승인
 
 사용자 결정(2026-12-13, "개정해"). 질문은 "SGLang 0.5.22·0.5.23 이미지와 기동 명령을 VE-NURI 승인 목록에 더하는 정책 개정을 할까요?"였다. 질문 전에 이 개정이 없으면 SUP-04가 '승인되지 않은 이미지 실행'으로 FAIL이고, 그 FAIL은 NOT_RUN·ABORTED가 아니라 정책상 정상 판정이라는 점을 설명했다.
@@ -36,7 +115,7 @@
     - vLLM의 정상 전용 경로(REQ-08·19, 2026-12-04~05)와 LIF-14 D4 한계 표시를 그대로 따른 것이다.
   - 공급 창은 SGLang에서 끈다. 공급 점검은 본 기동의 정상 경로 항목으로 돈다. 창은 2026-12-04에 PASS 경로용으로 더한 장치이고, 창의 역할 Pod·프로브는 vLLM 패키지를 전제한다.
   - REQ-06: 두 판본 모두 `--enable-response-store`로 기동한다. 2026-12-09 결정 A(`VLLM_ENABLE_RESPONSES_API_STORE=1`)의 SGLang 대응이다.
-  - OBS-09: 두 판본 모두 시험 한정 요청 로그(`--log-requests --log-requests-level 2`)를 켠다. 2026-12-04 결정의 SGLang 대응이다.
+  - OBS-09: 두 판본 모두 시험 한정 요청 로그(`--log-requests --log-requests-level 2`)를 켠다. 2026-12-04 결정의 SGLang 대응이다. 2026-12-18부터 level 1이다(2026-12-18 항목).
   - Kubernetes readiness·startup probe는 `/ready`를 쓴다. SGLang `/health`는 대기 중에 토큰 1개를 생성하기 때문이다. guard 자체 프로브는 `/health`를 그대로 쓴다.
 - **정책은 이 작업에서 바꾸지 않는다.** VE-NURI의 승인 이미지·승인 entrypoint·PLT-06 worker 표지·usage 경로는 vLLM 값이다. 그래서 SGLang에서는 SUP-04 등이 정책 범위 FAIL이나 gap이 될 수 있다. SUP-04 이미지·기동 승인은 같은 날 사용자 결정으로 8번째 개정을 했다(위 "VE-NURI 8번째 개정"). PLT-06 표지·usage 경로는 그대로다.
 - **허영조 PR과의 관계:**

@@ -16,6 +16,10 @@ class LogPolicyContract:
 CONTRACTS = {
     'legacy-native-info/1': LogPolicyContract(frozenset({'guard-vllm-native-info-v1'}),
         'untrusted_correlation', frozenset({'process', 'level', 'source'})),
+    # SGLang request log reference collector (2026-12-18 user decision "SGLang 새 정책"): its own contract
+    # ID; the legacy contract never acquires this collector.
+    'sglang-request-log/1': LogPolicyContract(frozenset({'guard-sglang-request-log-v1'}),
+        'untrusted_correlation', frozenset({'timestamp', 'event'})),
 }
 
 

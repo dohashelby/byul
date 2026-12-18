@@ -1,7 +1,13 @@
 """SGLang 0.5.22→0.5.23 one-boot campaign front step (2026-12-13): stock release-row path, no cluster.
 
 The SGLang rows (`adapters/assets/sglang_release_profiles.json`) carry `stock_campaign`: the front step boots
-the row's stock launch only, with no guard sensor, overlay, startup trace, callback session or supply window.
+the row's stock launch unchanged, with no startup trace. Since 2026-12-18 the rows'
+`lifecycle_overlay` adds the sensor chain's lifecycle part (environment and mounts only, no argument; the
+observer adds its ASGI middleware from an import hook) and its `/2` prepared manifest goes to LIF-10, LIF-12 and
+REQ-12 only. Its `callback_overlay` adds the `engine_callbacks` part (the callback root on PYTHONPATH and its
+mount, still no argument); its callback session and case manifests go to REQ-17 and REQ-18 only. Its supply
+window runs only the checks the rows name (`stock_campaign.supply_window`, 2026-12-15 user decision), in owned
+window Pods whose probes take the SGLang engine profile from the producer bundle.
 The vLLM path keeps its own render and checks; the assertions here pin that the vLLM outputs did not change.
 """
 from __future__ import annotations
@@ -17,7 +23,12 @@ import stock_capture as stock
 from guard.adapters.sglang_release_profiles import release_profile as sglang_row
 
 PAIR = ("0.5.22", "0.5.23")
-SGLANG_ADDITIONS = ["--log-requests", "--log-requests-level", "2", "--enable-response-store"]
+SGLANG_ADDITIONS = ["--log-requests", "--log-requests-level", "1", "--enable-response-store"]
+# The checks that read the rows' lifecycle overlay (2026-12-18).
+OVERLAY_CHECKS = ("LIF-10", "LIF-12", "REQ-12")
+# The checks that read the rows' engine-callback overlay (2026-12-18, step 3).
+CALLBACK_CHECKS = ("REQ-17", "REQ-18")
+CALLBACK_PROFILE = "sglang-engine-callback-metadata/1"
 
 
 def _releases():
@@ -47,6 +58,76 @@ def test_the_sglang_rows_admit_the_stock_only_campaign_and_the_vllm_rows_do_not(
     assert front.stock_release_pair(stock, versions()) == {}
     with pytest.raises(ValueError, match="^CAMPAIGN_ENGINE_PAIR_MIXED$"):
         front.stock_release_pair(stock, {"baseline": versions()["baseline"], "candidate": releases["candidate"]})
+
+
+# The window checks the SGLang rows turn on (2026-12-15 user decision: SUP-07, SUP-12; 2026-12-17: LIF-01,
+# SUP-05, SUP-09, SUP-10, SUP-11), in the window order.
+SGLANG_WINDOW = ("LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12")
+
+
+def test_the_sglang_rows_turn_on_their_window_checks_only():
+    admissions = front.stock_release_pair(stock, _releases())
+    assert {side: row["supply_window"] for side, row in admissions.items()} == dict.fromkeys(front.SIDES,
+                                                                                             list(SGLANG_WINDOW))
+    assert front.campaign_window_checks(admissions, "sglang") == SGLANG_WINDOW
+    # Each is an after-main window check with an SGLang probe profile; none is declared engine-record absent
+    # (2026-12-17: the supply_boot engine-record declaration is gone, every supply-boot check is in the window).
+    assert set(SGLANG_WINDOW) <= front.supply_window.engine_profile_checks("sglang")
+    for side, row in admissions.items():
+        assert "supply_boot" not in row["engine_records"]
+        assert not set(SGLANG_WINDOW) & {cid for record in row["engine_records"].values() for cid in record["checks"]}
+
+
+def test_the_window_is_per_check_and_release_and_every_vllm_pair_keeps_the_full_window(monkeypatch):
+    """2026-12-15: the former all-or-nothing switch (`stock_only` -> no window) is per check and release data."""
+    from tools.mvp_versions import versions
+    assert front.campaign_window_checks({}, "vllm") == front.SUPPLY_WINDOW_CHECKS
+    assert front.campaign_window_checks(front.stock_release_pair(stock, versions()), "vllm") == \
+        front.SUPPLY_WINDOW_CHECKS
+    profiled = {"EXAMPLE": frozenset({"SUP-03", "SUP-07", "SUP-12"})}
+    monkeypatch.setattr(front.supply_window, "engine_profile_checks", lambda engine: profiled.get(engine, frozenset()))
+    row = {"schema": stock.STOCK_ADMISSION_SCHEMA, "executors": [], "engine_records": {}}
+
+    def pair(baseline, candidate):
+        return {"baseline": {**row, "supply_window": baseline}, "candidate": {**row, "supply_window": candidate}}
+
+    # The rows' list, in the window order (the GPU check first), the same on both sides.
+    assert front.campaign_window_checks(pair(["SUP-12", "SUP-07"], ["SUP-07", "SUP-12"]), "EXAMPLE") == (
+        "SUP-07", "SUP-12")
+    assert front.campaign_window_checks(pair(["SUP-12"], ["SUP-12"]), "EXAMPLE") == ("SUP-12",)
+    # A row that names no window check runs no window.
+    assert front.campaign_window_checks({"baseline": row, "candidate": row}, "EXAMPLE") == ()
+    for baseline, candidate, engine, code in (
+            (["SUP-07"], ["SUP-12"], "EXAMPLE", "MIXED"),
+            # No probe profile row for the check (SUP-05) or the engine; a before-main check needs the callback session.
+            (["SUP-05"], ["SUP-05"], "EXAMPLE", "INVALID"),
+            (["SUP-07"], ["SUP-07"], "EXAMPLE-other", "INVALID"),
+            (["SUP-03"], ["SUP-03"], "EXAMPLE", "INVALID"),
+            ("SUP-07", "SUP-07", "EXAMPLE", "INVALID"),
+            ([{"check": "SUP-07"}], [{"check": "SUP-07"}], "EXAMPLE", "INVALID")):
+        with pytest.raises(ValueError, match=f"^CAMPAIGN_STOCK_SUPPLY_WINDOW_{code}$"):
+            front.campaign_window_checks(pair(baseline, candidate), engine)
+
+
+@pytest.mark.parametrize("window", ["SUP-07", ["SUP-07", "SUP-07"], [7], {"SUP-07": True}])
+def test_a_malformed_row_window_list_refuses_the_admission(monkeypatch, window):
+    row = deepcopy(sglang_row("0.5.22"))
+    row["stock_campaign"]["supply_window"] = window
+    monkeypatch.setattr(stock, "release_row", lambda release: row)
+    with pytest.raises(ValueError, match="^MAIN_STOCK_ADMISSION_INVALID$"):
+        stock.stock_admission(_releases()["baseline"])
+
+
+def test_the_window_pods_read_the_installed_version_from_the_row_package():
+    from tools.mvp_versions import versions
+    for release in versions().values():
+        assert stock.release_version_program(release) == stock.VERSION_PROGRAM
+    for release in _releases().values():
+        assert stock.release_version_program(release) == stock.version_program(
+            sglang_row(release["version"])["installed_package"]) != stock.VERSION_PROGRAM
+    # Another release's image is not that row: the vLLM reader stays.
+    other = {**_releases()["baseline"], "image": _releases()["candidate"]["image"]}
+    assert stock.release_version_program(other) == stock.VERSION_PROGRAM
 
 
 def test_the_installed_version_reader_follows_the_row_package_and_keeps_the_vllm_program():
@@ -128,7 +209,12 @@ def test_the_sglang_render_is_the_row_stock_launch_with_the_row_additions(tmp_pa
     assert metadata["engine"] == "sglang" and metadata["release_launch"] == launch
     assert metadata["installed_package"] == row["installed_package"]
     assert metadata["cache_directories"] == launch["cache_directories"]
-    assert metadata["request_logging"] == {"schema": stock.REQUEST_LOGGING_SCHEMA, "profile": None,
+    # The release's reviewed request log contract (2026-12-18, "SGLang 새 정책") names the declaration's profile;
+    # its launch arguments and environment are the row's own.
+    contract = get_provider("sglang").evidence_contract("native_log_contract", release["image"], release["version"])
+    assert contract["profile"] == "sglang-request-log-text/1"
+    assert contract["launch"]["args"] == launch["request_logging"]["args"] and contract["environment"] == {}
+    assert metadata["request_logging"] == {"schema": stock.REQUEST_LOGGING_SCHEMA, "profile": contract["profile"],
                                            "args": launch["request_logging"]["args"], "environment": {}}
     assert metadata["responses_store"] == {"schema": stock.RESPONSES_STORE_SCHEMA, "args": ["--enable-response-store"],
                                            "environment": {}}
@@ -142,6 +228,18 @@ def test_the_sglang_render_is_the_row_stock_launch_with_the_row_additions(tmp_pa
     assert launch_record["chat_template"] == stock.approved_template_identity(metadata["chat_template"]) == _template_identity()
     assert get_provider("sglang").adapter().supports_template_profile(launch_record["chat_template"]) is True
     assert launch_record["argv"] == args and launch_record["request_logging"] == metadata["request_logging"]
+
+
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+def test_the_request_logging_profile_needs_the_exact_reviewed_contract_launch(side):
+    release = _releases()[side]
+    args = sglang_row(release["version"])["launch"]["request_logging"]["args"]
+    assert stock._release_log_contract_profile(release, args, {}) == "sglang-request-log-text/1"
+    for changed_args, environment in (([*args[:-1], "3"], {}), (args, {"SGLANG_LOG_MS": "1"}), ([args[0]], {})):
+        assert stock._release_log_contract_profile(release, changed_args, environment) is None
+    unreviewed = {**release, "image": "lmsysorg/sglang@sha256:" + "0" * 64}
+    assert stock._release_log_contract_profile(unreviewed, args, {}) is None
+    assert stock._release_log_contract_profile(None, args, {}) is None
 
 
 def _engine_pod(deployment):
@@ -340,7 +438,15 @@ def test_overlay_conditions_record_no_wrapper_on_a_stock_only_version():
         assert conditions[side]["request_path_wrapped_by"] is None
 
 
-def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monkeypatch):
+def test_overlay_conditions_record_the_import_hook_wrapper_of_the_lifecycle_overlay():
+    states = {side: {"release": {"version": version}, "overlay": {"args": []}, "asgi_import_hook": True}
+              for side, version in zip(front.SIDES, PAIR)}
+    for side, condition in front.sensor_overlay_conditions(states).items():
+        assert condition["args"] == []
+        assert condition["request_path_wrapped_by"] == front.PROFILER_MIDDLEWARE + " (import hook)"
+
+
+def test_the_sglang_pair_runs_end_to_end_with_the_lifecycle_and_callback_overlays(tmp_path, monkeypatch):
     """Rendered SGLang Pods, stock checks, ENV declaration, campaign TOML and handoff; the cluster is replaced.
 
     Only kubectl/GPU/model custody and `guard update` itself are replaced, as in the vLLM end-to-end test.
@@ -402,14 +508,16 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
 
     def observe(kubeconfig, context, run, uid, metadata, probe_name, output, *, declared_environment=None, augment=None):
         deployment, = [doc for doc in created if doc["kind"] == "Deployment" and doc["metadata"]["namespace"] == run]
-        # The created engine Pod passes the stock checks of its release row as it is (no overlay to remove),
-        # with the approved guard chat template the launch selects (REQ-07·SUP-03, as on vLLM).
-        assert metadata.get("sensor_overlay") is None and metadata["chat_template"]["host_file"].endswith(
-            f"/{run}/guard-text-chat-v1.jinja")
+        # The created engine Pod minus its declared lifecycle and callback overlay (environment and mounts only, 2026-12-18)
+        # passes the stock checks of its release row, with the approved guard chat template the launch selects
+        # (REQ-07·SUP-03, as on vLLM).
+        overlay = metadata["sensor_overlay"]
+        assert overlay["args"] == [] and metadata["chat_template"]["host_file"].endswith(f"/{run}/guard-text-chat-v1.jinja")
         stock._check_pod_spec(deepcopy(deployment["spec"]["template"]), "engine", run, metadata["model_host_snapshot"],
                               metadata["launch"], cache=metadata["cache_path"],
-                              expected_environment=metadata["stock_environment"],
+                              expected_environment=metadata["stock_environment"], overlay=overlay,
                               chat_template=metadata["chat_template"], release_launch=metadata["release_launch"])
+        stock_engine = stock.strip_sensor_overlay(deepcopy(deployment["spec"]["template"]), overlay)
         env = stock.inputs.environment(metadata, inventory=stock.MODEL_INVENTORY, gpu_model="NVIDIA L4",
                                        driver="580.95.05", observed_engine_version=metadata["engine_version"],
                                        external_platform="Linux x86_64")
@@ -419,6 +527,10 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
             env = declared_environment
         target = {"lab": False, "engine_kind": metadata["engine"], "kubernetes": {"context": context, "run_id": run},
                   "comparison_config": {"launch": stock.comparison_launch(metadata)}}
+        # The overlay keys the real `observe` writes (stock_capture), so the target declares what is attached.
+        target.update(guard_sensor_overlay=deepcopy(overlay["declaration"]),
+                      guard_sensor_mounts=stock.sensor_mounts_declaration(overlay),
+                      guard_stock_container=stock.stock_container_record(stock_engine, "engine"))
         target = augment(target, env)
         env_path = stock.save(output, "environment.json", env.model_dump(mode="json"))
         target_path = stock.save(output, "target.json", target)
@@ -454,15 +566,48 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
         admission = result["stock_admission"][side]
         assert admission["executors"] == sglang_row(version)["stock_campaign"]["executors"]
         assert admission["engine_record_absence"]["engine_sensor"] == "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT"
+        assert "request_termination" not in admission["engine_record_absence"]
+        assert admission["lifecycle_overlay"] == {"profile": "sglang-native-lifecycle-metadata/2",
+                                                  "checks": ["LIF-10", "LIF-12", "REQ-12"]}
+        assert admission["callback_overlay"] == {"profile": CALLBACK_PROFILE, "checks": list(CALLBACK_CHECKS)}
+        assert admission["supply_window"] == list(SGLANG_WINDOW)
         condition = result["sensor_overlay_conditions"][side]
-        assert condition["args"] == [] and condition["request_path_wrapped_by"] is None
-    # No guard sensor, startup trace, overlay code or supply window anywhere.
-    for key in ("startup_trace_sessions", "startup_trace_errors", "supply_window", "overlay_code_errors"):
+        assert condition["args"] == [] and condition["request_path_wrapped_by"] == front.PROFILER_MIDDLEWARE + " (import hook)"
+    # No startup trace, and the overlay code is declared without error.
+    for key in ("startup_trace_sessions", "startup_trace_errors", "overlay_code_errors"):
         assert key not in result
-    assert not (root / "export" / "sensor-chains.json").exists() and not (root / "callback-cases").exists()
+    # The supply window runs only the rows' checks (2026-12-15), with a producer bundle that selects SGLang.
+    import zipfile
+    assert result["supply_window"]["checks"] == list(SGLANG_WINDOW)
+    assert result["supply_window"]["estimate_per_side"] == front.supply_window.estimate(list(SGLANG_WINDOW))
     for side in front.SIDES:
-        for name in ("sensor-chain", "lifecycle-prepared", "lifecycle-assets", "engine-callbacks", "callback-manifests"):
-            assert not (root / side / name).exists()
+        producer = root.resolve() / "supply-window-producer" / side / "producer.pyz"
+        assert result["supply_window"]["producer_sha256"][side] == front.supply_window.file_sha256(producer)
+        with zipfile.ZipFile(producer) as bundle:
+            assert json.loads(bundle.read("supply-engine.json"))["engine"] == "sglang"
+    # The fake guard writes no main-dispatch marker: the baseline window ends with its dispatch, nothing boots.
+    assert result["supply_window"]["baseline"]["skipped"] == "SIDE_DISPATCHED_WITHOUT_WINDOW"
+    assert not result["supply_window"]["candidate"]["opened"]
+    # The lifecycle and engine-callback parts of each version's chain (2026-12-18), no native-input part.
+    chains = json.loads((root / "export" / "sensor-chains.json").read_bytes())
+    assert all([part["name"] for part in chains[side]["parts"]] == ["lifecycle", "engine_callbacks"] for side in front.SIDES)
+    assert all("import_ownership" not in chains[side] for side in front.SIDES)
+    assert (root / "callback-cases").is_dir()
+    for side, version in zip(front.SIDES, PAIR):
+        for name in ("sensor-chain", "lifecycle-prepared", "lifecycle-assets", "lifecycle-data", "profiler-traces",
+                     "engine-callbacks", "callback-manifests"):
+            assert (root / side / name).is_dir()
+        callback = json.loads((root / side / "engine-callbacks" / "manifest.json").read_bytes())
+        assert (callback["profile"], callback["release"]) == (CALLBACK_PROFILE, version)
+        assert callback["request_carrier"]["tag_body_field"] == "rid"
+        assert (root / side / "lifecycle-data" / callback["session"]).is_dir()
+        assert sorted(path.name for path in (root / side / "callback-manifests").iterdir()) == list(CALLBACK_CHECKS)
+        for check in CALLBACK_CHECKS:
+            case_manifest = json.loads((root / side / "callback-manifests" / check / "manifest.json").read_bytes())
+            assert case_manifest["session"] == callback["session"]
+        manifest = json.loads((root / side / "lifecycle-prepared" / "manifest.json").read_bytes())
+        assert manifest["profile"] == "sglang-native-lifecycle-metadata/2"
+        assert manifest["public_commit"] == releases[side]["image"].rsplit("@sha256:", 1)[1]
         status = json.loads((root / "export" / "capture" / side / "image-sources-status.json").read_bytes())
         assert status == {"error": None, "skipped": "CAMPAIGN_IMAGE_SOURCE_PATHS_NOT_FOR_THIS_ENGINE"}
     engines = [doc for doc in created if doc["kind"] == "Deployment"]
@@ -479,14 +624,18 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
         assert container["command"] in scope.approved_entrypoints(scope.validate_launch_policy(approved["approved_launch"]))
         assert container["args"][:2] == ["--model-path", "/models"] and container["args"][-4:] == SGLANG_ADDITIONS
         assert "--middleware" not in container["args"] and "--profiler-config" not in container["args"]
-        assert not any(entry["name"] in {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"} or entry["name"].startswith("VLLM_")
-                       for entry in container["env"])
+        # The overlay environment only, appended last: the chain on PYTHONPATH and the lifecycle settings.
+        assert container["env"][-2:] == [{"name": "PYTHONPATH", "value": front.sensor_chain.pythonpath({"lifecycle": None, "engine_callbacks": None})},
+                                         {"name": "GUARD_LIFECYCLE_CONFIG", "value": front.LIFECYCLE_SETTINGS}]
+        assert not any(entry["name"].startswith("VLLM_") for entry in container["env"])
         # The approved guard chat template on both versions: one `--chat-template <path>` and its read-only file.
         args = container["args"]
         assert args.count("--chat-template") == 1
         assert args[args.index("--chat-template") + 1] == _template_identity()["container_path"]
         assert {mount["mountPath"] for mount in container["volumeMounts"]} == {
-            "/models", "/cache", "/dev/shm", _template_identity()["container_path"]}
+            "/models", "/cache", "/dev/shm", _template_identity()["container_path"],
+            *(front.SENSOR_MOUNTS[name][0] for name in ("sensor-chain", "lifecycle-assets", "lifecycle-data", "profiler-traces",
+                                                         "engine-callbacks"))}
         template_mount, = [mount for mount in container["volumeMounts"]
                            if mount["mountPath"] == _template_identity()["container_path"]]
         assert template_mount["readOnly"] is True
@@ -521,21 +670,45 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
         ("sglang", version, releases[side]["image"]) for side, version in zip(front.SIDES, PAIR)]
     assert [env.adapter.name for env in envs] == ["sglang", "sglang"]
     assert all("engine_requested=sglang-srt" in env.runtime.platform for env in envs)
-    # The campaign TOML: the SGLang adapter, no supply window, no lifecycle or callback session file.
+    # The campaign TOML: the SGLang adapter, the rows' window checks only, the overlays' prepared files for their checks only.
     cfg = seen["cfg"]
-    assert cfg["adapter"] == {"name": "sglang"} and "supply_window" not in cfg["update"]
+    assert cfg["adapter"] == {"name": "sglang"}
+    assert cfg["update"]["supply_window"] == {"mode": "after_main", "checks": sorted(SGLANG_WINDOW),
+                                              "wait_seconds": front.supply_window.guard_wait_seconds(SGLANG_WINDOW)}
     for side in front.SIDES:
         sections = cfg["sides"][side]
         assert sections["run_binding"]["OBS-11"]["record_session"]
+        for check in SGLANG_WINDOW:
+            # The window check drops its normal-only entry for paired role files published inside the window.
+            assert check not in cfg["check_config"]
+            assert sections["check_config"][check] == front.supply_window.role_paths(
+                root.resolve() / "published", side, check, "sglang")
+            assert sections["run_binding"][check]["record_producer"] == str(
+                root.resolve() / "supply-window-producer" / side / "producer.pyz")
+        # Only the request-lifecycle checks read a prepared manifest: the version's /2 lifecycle overlay (2026-12-18).
+        for check in OVERLAY_CHECKS:
+            assert sections["check_config"][check]["prepared"].endswith(f"/{side}/lifecycle-prepared/manifest.json")
+        # REQ-17 and REQ-18 read the version's callback session and their case manifests (2026-12-18, step 3); no
+        # absence entry is left for them (the rows declare only REQ-19 and REQ-20 engine records absent).
+        for check in CALLBACK_CHECKS:
+            assert check not in cfg["check_config"]
+            assert sections["check_config"][check] == {
+                "prepared": str(root.resolve() / side / "engine-callbacks" / "manifest.json"),
+                "manifest": str(root.resolve() / side / "callback-manifests" / check / "manifest.json"),
+                "max_duration_seconds": 300}
         for name, section in sections.items():
             if name in ("check_config", "run_binding"):
                 assert not any("prepared" in (value or {}) or "manifest" in (value or {})
-                               for value in section.values() if type(value) is dict)
+                               for key, value in section.items()
+                               if type(value) is dict
+                               and not (name == "check_config" and key in (*OVERLAY_CHECKS, *CALLBACK_CHECKS)))
             elif type(section) is dict:
                 assert "prepared" not in section and "manifest" not in section
     candidate = seen["candidate_target"]
     for key in ("guard_sensor_overlay", "guard_sensor_mounts", "guard_stock_container", "guard_overlay_code"):
-        assert key not in candidate
+        assert key in candidate
+    assert candidate["guard_sensor_overlay"]["args"] == [] and candidate["guard_overlay_code"]["args"] == []
+    assert set(candidate["guard_sensor_overlay"]["env"]) == {"PYTHONPATH", "GUARD_LIFECYCLE_CONFIG"}
     assert candidate["engine_kind"] == "sglang"
     # REQ-07·SUP-03 bind the approved template the candidate launch selects (the reviewed entry's target gate).
     candidate_launch = candidate["comparison_config"]["launch"]
@@ -547,3 +720,42 @@ def test_the_sglang_pair_runs_end_to_end_without_any_guard_sensor(tmp_path, monk
     assert handoff["candidate_published"] and handoff["baseline_removed"]
     assert set(result["plt07_cilium_errors"]) == set(front.SIDES) == set(result["plt09_transport_errors"])
     assert set(removed) == {root.name + "-baseline", root.name + "-candidate"}
+
+
+# --- The engine-callback overlay of the release rows (2026-12-18, step 3) --------------------------------
+
+
+def test_the_rows_name_the_callback_overlay_beside_the_lifecycle_overlay():
+    admissions = front.stock_release_pair(stock, _releases())
+    for side, row in admissions.items():
+        assert row["callback_overlay"] == {"profile": CALLBACK_PROFILE, "checks": list(CALLBACK_CHECKS)}
+        assert row["lifecycle_overlay"]["checks"] == list(OVERLAY_CHECKS)
+        # REQ-17 and REQ-18 read engine records now; only REQ-19 and REQ-20 stay declared absent.
+        assert row["engine_records"]["engine_sensor"]["checks"] == ["REQ-19", "REQ-20"]
+    from tools.mvp_versions import versions
+    assert all(stock.stock_admission(release) is None for release in versions().values())
+
+
+def test_a_pair_mixing_callback_overlays_is_refused(monkeypatch):
+    releases = _releases()
+    original = stock.stock_admission
+
+    def admission(release):
+        row = original(release)
+        if row is not None and release["version"] == PAIR[1]:
+            row.pop("callback_overlay")
+        return row
+
+    monkeypatch.setattr(stock, "stock_admission", admission)
+    with pytest.raises(ValueError, match="^CAMPAIGN_STOCK_CALLBACK_MIXED$"):
+        front.stock_release_pair(stock, releases)
+
+
+def test_a_release_row_callback_session_takes_no_vllm_option_and_serves_only_its_checks(tmp_path):
+    with pytest.raises(ValueError, match="^CAMPAIGN_CALLBACK_PROFILE_OPTIONS_INVALID$"):
+        front.prepare_callbacks(tmp_path / "callbacks", supply_roots=["/models"], profile=CALLBACK_PROFILE, release=PAIR[0])
+    assert not (tmp_path / "callbacks").exists()
+    for checks in ((), ("REQ-19",), ("REQ-17", "REQ-17"), "REQ-17"):
+        with pytest.raises(ValueError, match="^CAMPAIGN_CALLBACK_CHECKS_INVALID$"):
+            front.callback_manifests({"session": "a" * 32}, None, {}, {}, tmp_path / "manifests", checks=checks)
+    assert front.CALLBACK_CHECKS == CALLBACK_CHECKS

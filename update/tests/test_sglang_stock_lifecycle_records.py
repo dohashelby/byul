@@ -1,6 +1,7 @@
 """SGLang one-boot stock campaign: declared engine-record absence of the lifecycle checks (2026-12-13).
 
-The SGLang 0.5.22 and 0.5.23 release rows admit `request_termination` (LIF-10, LIF-12, REQ-12),
+The SGLang 0.5.22 and 0.5.23 release rows admit `request_termination` (LIF-10, LIF-12, REQ-12; since 2026-12-18
+they read the rows' lifecycle overlay and keep this branch only under `termination_declared`, the 2026-12-13 rows),
 `initialization` (LIF-07) and `profiler_observation` (LIF-14) on a stock target without any guard
 sensor overlay, and declare the engine records those executors read absent
 (`EngineProvider.engine_record_absence`). On that declared branch each check sends only its
@@ -43,10 +44,10 @@ PACK = load_pack(Path(__file__).resolve().parents[1] / "packs/PACK-BASELINE")
 VERSIONS = ("0.5.22", "0.5.23")
 LIFECYCLE = "SGLANG_LIFECYCLE_OBSERVER_ABSENT"
 PROFILER = "SGLANG_PROFILER_SCOPE_UNDECLARED"
-# check -> (pack executor, declared cause) of the SGLang stock rows.
-DECLARED = {"LIF-10": ("request_termination", LIFECYCLE), "LIF-12": ("request_termination", LIFECYCLE),
-            "REQ-12": ("request_termination", LIFECYCLE), "LIF-07": ("initialization", LIFECYCLE),
-            "LIF-14": ("profiler_observation", PROFILER)}
+# check -> (pack executor, declared cause) of the SGLang stock rows. The request-lifecycle checks (LIF-10, LIF-12,
+# REQ-12) read the rows' lifecycle overlay since 2026-12-18 (`termination_declared` restores their old declaration).
+DECLARED = {"LIF-07": ("initialization", LIFECYCLE), "LIF-14": ("profiler_observation", PROFILER)}
+OVERLAY_CHECKS = ["LIF-10", "LIF-12", "REQ-12"]
 READER = {SHARED_LIFECYCLE_OPTION: True, "node_image_verification": "local-containerd-v1", "max_duration_seconds": 300}
 LIMITS = {"max_attempts": 1, "max_overlap_ms": 0, "max_remaining_ms": 1000, "remaining_anchor": "RETRY_DECISION",
           "max_return_ms": 5000, "return_anchor": "CALL_START", "max_cost": None}
@@ -145,6 +146,23 @@ def transport(monkeypatch):
     return state
 
 
+@pytest.fixture
+def termination_declared(monkeypatch):
+    """The 2026-12-13 rows again: no lifecycle overlay, the request-lifecycle records declared absent (branch coverage)."""
+    from guard.adapters import sglang_release_profiles as rows
+    original = rows.stock_campaign
+
+    def declared(version):
+        admission = deepcopy(original(version))
+        if admission is not None:
+            admission.pop("lifecycle_overlay", None)
+            admission.pop("callback_overlay", None)  # The callback part never comes without the lifecycle part.
+            admission["engine_records"]["request_termination"] = {
+                "cause": LIFECYCLE, "checks": list(OVERLAY_CHECKS), "next": "EXAMPLE 2026-12-13 declaration"}
+        return admission
+    monkeypatch.setattr(rows, "stock_campaign", declared)
+
+
 def observation(draft, key):
     return draft.observations[key].value
 
@@ -184,6 +202,25 @@ def test_only_executors_with_the_branch_and_known_engines_take_it():
     assert absence.declared_branch(env_of("sglang", "0.5.21"), "request_termination", "LIF-10", {}) is None
     assert absence.declared_branch(env_of("engine-x", "1.0.0"), "request_termination", "LIF-10", {}) is None
     assert absence.lookup(object(), "request_termination", "LIF-10") is None
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_sglang_rows_read_the_request_lifecycle_checks_from_their_overlay(version):
+    provider = get_provider("sglang")
+    assert provider.lifecycle_overlay(version) == {"profile": "sglang-native-lifecycle-metadata/2", "checks": OVERLAY_CHECKS}
+    assert provider.engine_record_absence(version, "request_termination") is None
+    # They leave the declared branch: the campaign gives them the overlay's prepared manifest.
+    for check_id in OVERLAY_CHECKS:
+        assert absence.declared_branch(env_of("sglang", version), "request_termination", check_id, {"target": "t"}) is None
+    assert campaign.lifecycle_overlay_members(env_of("sglang", version)) == tuple(OVERLAY_CHECKS)
+
+
+def test_vllm_has_no_stock_lifecycle_overlay_and_keeps_every_shared_member():
+    from guard.configuration import SHARED_LIFECYCLE_SESSION_ORDER
+    for version in ("0.30.0", "0.31.0", "0.32.0", "0.33.0"):
+        assert get_provider("vllm").lifecycle_overlay(version) is None
+        assert campaign.lifecycle_overlay_members(env_of("vllm", version)) == tuple(SHARED_LIFECYCLE_SESSION_ORDER)
+    assert campaign.lifecycle_overlay_members(None) == tuple(SHARED_LIFECYCLE_SESSION_ORDER)
 
 
 # --- The engine-neutral stock transport --------------------------------------------------------------
@@ -271,7 +308,7 @@ def test_stock_transport_refuses_a_second_token_a_call_and_a_lab_target():
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-def test_lif10_declared_branch_runs_the_normal_requests_and_completes_declared(tmp_path, transport, version):
+def test_lif10_declared_branch_runs_the_normal_requests_and_completes_declared(tmp_path, transport, version, termination_declared):
     env = env_of("sglang", version)
     target, path = write_target(tmp_path)
     cfg = {"target": str(path), **READER}
@@ -295,7 +332,7 @@ def test_lif10_declared_branch_runs_the_normal_requests_and_completes_declared(t
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-def test_lif10_failed_normal_request_on_the_declared_branch_stays_aborted(tmp_path, transport, version):
+def test_lif10_failed_normal_request_on_the_declared_branch_stays_aborted(tmp_path, transport, version, termination_declared):
     env = env_of("sglang", version)
     target, path = write_target(tmp_path)
     transport["bad_shape"].add("lif10-after")
@@ -306,7 +343,7 @@ def test_lif10_failed_normal_request_on_the_declared_branch_stays_aborted(tmp_pa
     assert "termination_procedure_incomplete" in observation(draft, "activation_missing")
 
 
-def test_declared_branch_refuses_a_lab_target_and_a_prepared_pin(tmp_path, transport):
+def test_declared_branch_refuses_a_lab_target_and_a_prepared_pin(tmp_path, transport, termination_declared):
     env = env_of("sglang", "0.5.23")
     target, path = write_target(tmp_path, lab=True)
     with pytest.raises(ValueError, match="TERMINATION_CONFIGURATION_INVALID"):
@@ -321,7 +358,8 @@ def test_declared_branch_refuses_a_lab_target_and_a_prepared_pin(tmp_path, trans
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-def test_req12_declared_branch_sends_the_normal_pair_and_the_after_call_only(tmp_path, transport, version):
+def test_req12_declared_branch_sends_the_normal_pair_and_the_after_call_only(tmp_path, transport, version,
+                                                                           termination_declared):
     env = env_of("sglang", version)
     target, path = write_target(tmp_path)
     draft = KubernetesRequestTerminationExecutor({"target": str(path), **READER}).run(
@@ -344,7 +382,8 @@ def test_req12_declared_branch_sends_the_normal_pair_and_the_after_call_only(tmp
 
 
 @pytest.mark.parametrize("version", VERSIONS)
-def test_lif12_declared_branch_counts_client_calls_and_never_a_zero_engine_count(tmp_path, transport, version):
+def test_lif12_declared_branch_counts_client_calls_and_never_a_zero_engine_count(tmp_path, transport, version,
+                                                                               termination_declared):
     env = env_of("sglang", version)
     target, path = write_target(tmp_path)
     declaration = tmp_path / "retry-subjects.json"
@@ -542,8 +581,8 @@ def test_operator_declarations_read_the_side_release():
               "sides": {side: {"request_termination": {"target": side + ".json"},
                                "profiler_observation": {"target": side + ".json"}} for side in ("baseline", "candidate")}}
     declared = campaign.operator_declarations(PACK, config, [env_of("sglang", v) for v in VERSIONS])
-    # Nothing left to declare: neither check is listed at all.
-    assert not declared.get("LIF-10", {}).get("executor_files_missing")
+    # LIF-10 reads the release's lifecycle overlay (2026-12-18): its prepared input is asked for, as on vLLM.
+    assert declared["LIF-10"]["executor_files_missing"] == {"baseline": ["prepared"], "candidate": ["prepared"]}
     assert not declared.get("LIF-14", {}).get("executor_files_missing")
     # Without environments, or for vLLM sides, the prepared input is still asked for.
     for rows in (campaign.operator_declarations(PACK, config),

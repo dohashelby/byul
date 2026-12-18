@@ -161,7 +161,7 @@ def source_modules(packet):
 ASSIGNMENT_MODULE="vllm.v1.engine.input_processor"
 
 
-def own_row_causes(projected,trials):
+def own_row_causes(projected,trials,*,module=None):
     """Cause codes when no attempted call matched any engine row (2026-12-04, LIF-12 run 14).
 
     Names why a shared-session coverage check had no own row to anchor on; it never decides
@@ -177,7 +177,7 @@ def own_row_causes(projected,trials):
     if not attempted or any(matched.get(case) for case in attempted):return []
     verified=((projected or {}).get("source_modules") or {}).get("verified") or []
     return ["REQUEST_ATTEMPT_OWN_ROWS_UNOBSERVED"]+(
-        [] if any(type(m) is dict and m.get("module")==ASSIGNMENT_MODULE for m in verified)
+        [] if any(type(m) is dict and m.get("module")==(module or ASSIGNMENT_MODULE) for m in verified)
         else ["REQUEST_ATTEMPT_ASSIGNMENT_MODULE_UNVERIFIED"])
 
 

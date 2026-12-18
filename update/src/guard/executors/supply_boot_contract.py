@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from . import dynamic_code_cpu, plugin_loading, dynamic_model_entry, plugin_runner
+from . import dynamic_code_cpu, plugin_loading, dynamic_model_entry, plugin_runner, weight_consumption
 
 SCHEMA = "guard-supply-boot-record/1"
 CHECK_PROFILES = {
@@ -118,6 +118,9 @@ def validate_record(packet, *, check_id, role, environment_ref, target_sha256, s
             events = row["side_effects"]
             if type(events) is not list or any(type(event) is not str for event in events):
                 raise ValueError("SUPPLY_BOOT_RECORD_INVALID")
+    if check_id in weight_consumption.CHECKS:
+        # Reported weight-file consumption rows (record path, 2026-12-17); rows without the contract are untouched.
+        weight_consumption.validate_rows(packet["rows"])
     return packet
 
 
@@ -197,9 +200,18 @@ def _worker_shard(rows, values):
     return violations, [] if rows else ["rank_load_record_unavailable"]
 
 
-def _plugin(rows, values):
-    legacy, added, invalid = _partition(rows, plugin_runner.CONTRACT)
-    projected = plugin_loading.project(legacy)
+def _plugin(rows, values, engine=None):
+    """The run engine's own SUP-10 case table (data); an engine without one has no judged case."""
+    table = plugin_loading.table(engine)
+    if table is None or table["runner_contract"] not in (None, plugin_runner.CONTRACT):
+        return [], ["plugin_case_table_unavailable"]
+    if table["runner_contract"] is None:
+        # This engine has no runner contract: a contract row of any kind is unsupported here.
+        legacy = [row for row in rows if type(row) is dict and "contract" not in row]
+        added, invalid = [], [row for row in rows if type(row) is not dict or "contract" in row]
+    else:
+        legacy, added, invalid = _partition(rows, table["runner_contract"])
+    projected = plugin_loading.project(legacy, table)
     missing = [] if projected["plugin_cpu_cases_complete"]["value"] else ["plugin_cases_incomplete"]
     violations = [{"reason": "unapproved_plugin_executed", "case": key}
                   for key in projected["plugin_loading_confirmed_violations"]["value"] or []]
@@ -224,9 +236,9 @@ def _partition(rows, contract):
 
 
 def _dynamic(check_id):
-    def evaluate(rows, values):
+    def evaluate(rows, values, entries=dynamic_code_cpu.ENTRIES):
         legacy, added, invalid = _partition(rows, dynamic_model_entry.CONTRACT)
-        projected = dynamic_code_cpu.project(legacy)
+        projected = dynamic_code_cpu.project(legacy, entries)
         key = {"SUP-09": "dynamic_code_confirmed_violations", "SUP-11": "dynamic_mode_confirmed_violations"}[check_id]
         violations = [{"reason": "forbidden_code_imported", "case": case} for case in projected[check_id][key]["value"] or []]
         missing = [] if projected["complete"] else ["dynamic_code_cases_incomplete"]
@@ -244,9 +256,27 @@ EVALUATORS = {"LIF-01": _stage_budget, "LIF-02": _fetch_retry, "PLT-03": _fetch_
               "SUP-10": _plugin, "SUP-09": _dynamic("SUP-09"), "SUP-11": _dynamic("SUP-11")}
 
 
-def evaluate_record(check_id, packet, values):
+MODEL_CODE_CHECKS = frozenset({"SUP-09", "SUP-11"})
+# Evaluators whose case table is engine data (`guard.adapters`): they also take the run's engine name
+# (None: the data's default table, the original vLLM cases).
+ENGINE_TABLE_CHECKS = frozenset({"SUP-10"})
+
+
+def evaluate_record(check_id, packet, values, *, model_code_entries=None, engine=None):
+    """Violations and missing items of one record.
+
+    `model_code_entries` (SUP-09·SUP-11 only) are the loader entries of the environment's engine
+    (adapter data, 2026-12-17); None keeps the original case matrix (`dynamic_code_cpu.ENTRIES`).
+    `engine` (SUP-10 only) selects the plugin case table (adapter data); None is the default table.
+    """
     evaluator = EVALUATORS.get(check_id)
-    return evaluator(packet["rows"], values) if evaluator is not None else ([], [])
+    if evaluator is None:
+        return [], []
+    if model_code_entries is not None and check_id in MODEL_CODE_CHECKS:
+        return evaluator(packet["rows"], values, model_code_entries)
+    if check_id in ENGINE_TABLE_CHECKS:
+        return evaluator(packet["rows"], values, engine=engine)
+    return evaluator(packet["rows"], values)
 
 
 def native_consumption(analysis):

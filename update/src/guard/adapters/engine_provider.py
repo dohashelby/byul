@@ -16,6 +16,9 @@ CACHE_ENV = {'VLLM_CACHE_ROOT': '/guard-cache/vllm', 'TORCHINDUCTOR_CACHE_DIR': 
 NATIVE_LOG_REPLAY_BASELINE_IMAGE = "vllm/vllm-openai@sha256:5f5e535216848d0c52159c8c13a0af04be5f6fe1a84e79914300610796f76d40"
 # Reviewed meanings of a release row's `/tokenize` `max_model_len` field (`http.tokenize_max_model_len`).
 TOKENIZE_WINDOW_MEANINGS = frozenset({'served_context_window', 'tokenizer_model_max_length'})
+# Where a chat completion answer carries the consumed prompt token IDs when `return_token_ids` is set (2026-12-18):
+# the response object (vLLM) or its single choice (SGLang `ChatCompletionResponseChoice.prompt_token_ids`).
+PROMPT_TOKEN_IDS_LOCATIONS = frozenset({'response', 'choice'})
 
 
 class EngineProvider:
@@ -70,6 +73,24 @@ class EngineProvider:
         """
         return False
 
+    def lifecycle_overlay(self, version):
+        """The release's stock lifecycle overlay {profile, checks}, or None (2026-12-18).
+
+        None (every vLLM release) keeps the campaign's own composite lifecycle profile for every shared
+        lifecycle member. A dict names the lifecycle profile the front step attaches through the sensor
+        chain alone (no launch change) and the shared members that read its records.
+        """
+        return None
+
+    def callback_overlay(self, version):
+        """The release's stock engine-callback overlay {profile, checks}, or None (2026-12-18, step 3).
+
+        None (every vLLM release) keeps the campaign's own callback session and its callback checks. A dict names
+        the callback profile the front step attaches as the sensor chain's `engine_callbacks` part beside the
+        lifecycle overlay (no launch change) and the callback checks that read its records.
+        """
+        return None
+
     def serving_readiness_path(self, version):
         """HTTP path of the release's declared Kubernetes readiness probe, or None when undeclared.
 
@@ -87,6 +108,13 @@ class EngineProvider:
         window only and accepts any positive integer in that field.
         """
         return True
+
+    def prompt_token_ids_location(self, version):
+        """Where the release's chat completion answer carries `prompt_token_ids` (`PROMPT_TOKEN_IDS_LOCATIONS`).
+
+        vLLM: the response object. A release row may name another reviewed place (SGLang: the single choice).
+        """
+        return 'response'
 
     def sandbox_arguments(self, options):
         return {'engine_options': options}
@@ -152,6 +180,11 @@ class EngineProvider:
         return self.launch_plan(options).limits if self.managed_available else None
 
     def evidence_contract(self, name, *args):
+        if name == "supply_model_code_entries":
+            # SUP-09·SUP-11 window case matrix (2026-12-17): this engine's own config-loader entry (adapter
+            # data, `supply_model_code_entries`); None keeps the original matrix.
+            from .supply_model_code_entries import entries
+            return entries(self.name)
         method = getattr(self.adapter(), name, None)
         found = method(*args) if callable(method) else None
         return self.reviewed_contract_row(name, *args) if found is None else found
@@ -471,9 +504,19 @@ class SglangProvider(EngineProvider):
         from .vllm import CHAT_TEMPLATE_SHA256, CHAT_TEMPLATE_CONTAINER_PATH
         return {'sha256': CHAT_TEMPLATE_SHA256, 'container_path': CHAT_TEMPLATE_CONTAINER_PATH}
 
+    def lifecycle_overlay(self, version):
+        from .sglang_release_profiles import lifecycle_overlay
+        return lifecycle_overlay(version)
+
+    def callback_overlay(self, version):
+        from .sglang_release_profiles import callback_overlay
+        return callback_overlay(version)
+
     def stock_overlay_free(self, version, executor):
         # The row's stock-campaign admission boots the stock launch only, with no guard sensor or
         # overlay (`stock_campaign.basis`); the front step publishes no overlay key for it.
+        # A row with a `lifecycle_overlay` (2026-12-18) declares its overlay on the target, so the
+        # overlay-free admission applies only to a target that carries no overlay part.
         from .sglang_release_profiles import stock_campaign
         admission = stock_campaign(version)
         return admission is not None and executor in admission['executors']
@@ -482,6 +525,16 @@ class SglangProvider(EngineProvider):
         # The release row's readiness probe (`/ready`); `/health` generates a token when idle.
         path = ((self.release_profile(version) or {}).get('launch') or {}).get('readiness_path')
         return path if type(path) is str and path.startswith('/') else None
+
+    def prompt_token_ids_location(self, version):
+        # The row's reviewed place of the consumed prompt token IDs (`http.prompt_token_ids_location`, 2026-12-18);
+        # a row without it keeps the response object, an unknown place is refused.
+        location = ((self.release_profile(version) or {}).get('http') or {}).get('prompt_token_ids_location')
+        if location is None:
+            return 'response'
+        if location not in PROMPT_TOKEN_IDS_LOCATIONS:
+            raise ValueError('RELEASE_PROFILE_PROMPT_TOKEN_IDS_INVALID')
+        return location
 
     def tokenize_reports_served_window(self, version):
         # The row's reviewed meaning of the `/tokenize` `max_model_len` field (`http.tokenize_max_model_len`):
@@ -506,6 +559,15 @@ class SglangProvider(EngineProvider):
         # No reviewed local usage-report profile (`usage_report_source: null`): the default lookup
         # answers None for `local_usage_profile` and `usage_report_source`.
         return super().evidence_contract(name, *args)
+
+    def reviewed_contract_row(self, name, *args):
+        # OBS-09 (2026-12-18 user decision "SGLang 새 정책"): the reviewed request log contract of the
+        # exact (image, version) release row (assets/sglang_native_log_contract_rows.json, review record
+        # assets/sglang_obs09_native_log_review.json). Every other contract name keeps the default None.
+        if name == "native_log_contract":
+            from .sglang_native_log_rows import reviewed_contract
+            return reviewed_contract(name, *args)
+        return super().reviewed_contract_row(name, *args)
 
 
 PROVIDERS = {

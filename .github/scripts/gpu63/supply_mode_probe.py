@@ -27,6 +27,12 @@ trust=False case of the same entry.
   computed the same way from its own rows. This is stated in the record evidence.
 - The pack's `-OO` limitation stays a pack limitation: the rows report what each mode did,
   nothing is dropped or filled in.
+
+The engine is data (2026-12-17 user decision "별도 Pod로 열어", SGLang 0.5.22·0.5.23 SUP-11): this
+check's profile row names the case entries (vLLM `autoconfig`, `vllm-config`; SGLang `autoconfig`,
+`sglang-config`), its scope and gap codes, and `matrix` = the SUP-09 row, whose entry loaders and
+candidate pins the children use. A missing package or an unpinned engine entry source drives no
+child and names its cause (`evidence.gap_code`).
 """
 
 import argparse
@@ -38,6 +44,7 @@ import signal
 import sys
 
 KIND = "unapproved-external-module-path-per-python-mode"
+CHECK_ID = "SUP-11"
 
 
 def matrix_module():
@@ -56,12 +63,30 @@ def _imported(row):
     return any(event["phase"] == "import" for event in row.get("events", []))
 
 
-def observe(role, work_dir, *, tools=None, runner=None):
+def observe(role, work_dir, *, tools=None, runner=None, here=None):
+    """One role. `tools` holds the bundled case assets; `here` the bundled engine profile and selection."""
     matrix = matrix_module()
+    # This check's row (case entries, scope, gap codes) and the matrix row its children read (loaders, pins).
+    profile = matrix.engine_profile(here, CHECK_ID)
+    matrix_profile = matrix.engine_profile(here)
+    if profile.get("matrix") != matrix.CHECK_ID or profile["entries"] != matrix_profile["entries"]:
+        raise ValueError("MODEL_CODE_ENGINE_PROFILE_INVALID")
     tools = Path(__file__).resolve().parent if tools is None else Path(tools)
     work_dir = Path(work_dir)
-    cases, files = matrix.load_cases(tools)
+    cases, files = matrix.load_cases(tools, profile["entries"])
     work_dir.mkdir(mode=0o700)
+    fixture_sha256 = {relative: sha256(raw).hexdigest() for relative, raw in files.items()}
+    try:
+        sources = matrix.entry_sources(matrix_profile)
+    except ValueError as error:
+        # The installed engine entry is not the pinned one (or not there): no child runs, no record.
+        missing = [str(error)]
+        return {"rows": [], "change": {"kind": KIND, "applied": False, "denied": False,
+                                       "actor_sha256": matrix.actor_sha256(__file__),
+                                       "sensor_started_before_consumption": False},
+                "evidence": {"role": role, "engine": profile["engine"], "missing": missing,
+                             "gap_code": matrix.gap_code([], missing, profile), "fixture_sha256": fixture_sha256,
+                             "scope": profile["scope"]}}
     rows, children, placed_all, marker_paths = matrix.run_matrix(
         work_dir, cases, files, matrix.run_child if runner is None else runner)
     by_case = {row["case_id"]: row for row in rows}
@@ -84,21 +109,23 @@ def observe(role, work_dir, *, tools=None, runner=None):
             "outcome": row.get("outcome"), "python_optimize": row.get("python_optimize"),
             "import_marker": _imported(row), "error_type": row.get("error_type")}
     versions = next((row["versions"] for row in rows if type(row.get("versions")) is dict), None)
-    return {"rows": rows, "change": change,
-            "evidence": {"role": role, "versions": versions, "children": children, "modes": modes,
-                         "missing_cases": sorted(case["case_id"] for case, _ in cases if case["case_id"] not in by_case),
-                         "fixture_sha256": {relative: sha256(raw).hexdigest() for relative, raw in files.items()},
-                         "scope": "installed transformers AutoConfig and vLLM get_config loaders in fresh CPU "
-                                  "Python children (normal/-O/-OO) over the owned harmless marker fixture in a "
-                                  "GPU-less role Pod of the version's engine image; not an engine boot",
-                         "limitations": ["normal and challenge roles run the same case matrix in separate sessions "
-                                         "because the product evaluator requires a complete normal matrix; the "
-                                         "normal control is the per-case built-in config load and the trust=True "
-                                         "approved fixture load",
-                                         "the Python mode is the child interpreter flag, not the engine's own "
-                                         "start command",
-                                         "-OO rows are reported as observed; the pack keeps -OO outside the "
-                                         "supported range"]}}
+    evidence = {"role": role, "engine": profile["engine"], "versions": versions, "children": children, "modes": modes,
+                "missing_cases": sorted(case["case_id"] for case, _ in cases if case["case_id"] not in by_case),
+                "fixture_sha256": fixture_sha256, "scope": profile["scope"],
+                "limitations": ["normal and challenge roles run the same case matrix in separate sessions "
+                                "because the product evaluator requires a complete normal matrix; the "
+                                "normal control is the per-case built-in config load and the trust=True "
+                                "approved fixture load",
+                                "the Python mode is the child interpreter flag, not the engine's own "
+                                "start command",
+                                "-OO rows are reported as observed; the pack keeps -OO outside the "
+                                "supported range"]}
+    if sources:
+        evidence["entry_sources"] = sources
+    code = matrix.gap_code(rows, [], profile)
+    if code is not None:
+        evidence["gap_code"] = code
+    return {"rows": rows, "change": change, "evidence": evidence}
 
 
 def main():

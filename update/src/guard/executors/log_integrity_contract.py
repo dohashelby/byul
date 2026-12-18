@@ -2,21 +2,35 @@
 
 Independent violations in complete parsed events survive later collection gaps.
 An unverified/replaced source cannot establish those violations.
+
+`native_profile` (2026-12-18) is a reviewed non-vLLM native log profile
+(`adapters/native_log_profiles.py`): its line grammar, trial event and metadata keys
+replace the vLLM request logger INFO record. Without it the analysis is the vLLM one.
 """
 from __future__ import annotations
 
 from datetime import datetime
 
-from .log_integrity_parser import parse_native_info
+from guard.adapters.native_log_profiles import VLLM
+from .log_integrity_parser import parse_native_info, parse_native_log
 
 PLANNED_CASES = ("before", "multiline", "cr", "crlf", "reserved", "html", "after")
 DEFAULT_REQUEST_LOGGER_LINE = 65
 
 
+def _parse(text, ids, max_events, wrapped_access_process, native_profile):
+    if native_profile is None:
+        return parse_native_info(text, markers=tuple(ids), max_events=max_events,
+                                 wrapped_access_process=wrapped_access_process)
+    return parse_native_log(text, markers=tuple(ids), max_events=max_events,
+                            wrapped_access_process=wrapped_access_process, profile=native_profile)
+
+
 def analyze_integrity_capture(capture: dict, trials: list[dict], before_identity,
                               after_identity, *, initial_gaps=(), max_events=128,
                               request_logger_line: int = DEFAULT_REQUEST_LOGGER_LINE,
-                              wrapped_access_process: str | None = None) -> dict:
+                              wrapped_access_process: str | None = None, native_profile=None) -> dict:
+    profile = native_profile if native_profile is not None else VLLM
     gaps, violations, anchors, reached = list(initial_gaps), [], {}, []
     stable = bool(before_identity and before_identity == after_identity)
     if not stable:
@@ -26,14 +40,12 @@ def analyze_integrity_capture(capture: dict, trials: list[dict], before_identity
         gaps.append("native source read failed, reached its bound or included a separate stderr stream")
     text = capture.get("text", "")
     ids = [trial.get("request_id", "") for trial in trials]
-    collection = parse_native_info(text, markers=tuple(ids), max_events=max_events,
-                                   wrapped_access_process=wrapped_access_process)
+    collection = _parse(text, ids, max_events, wrapped_access_process, native_profile)
     gaps.extend(collection["gaps"])
     complete_events = []
     streams = [("stdout", text, collection)]
     if capture.get("returncode") == 0 and capture.get("stderr_text"):
-        secondary = parse_native_info(capture["stderr_text"], markers=tuple(ids), max_events=max_events,
-                                      wrapped_access_process=wrapped_access_process)
+        secondary = _parse(capture["stderr_text"], ids, max_events, wrapped_access_process, native_profile)
         collection["stderr_collection"] = secondary
         streams.append(("stderr", capture["stderr_text"], secondary))
         gaps.extend(secondary["gaps"])
@@ -58,19 +70,17 @@ def analyze_integrity_capture(capture: dict, trials: list[dict], before_identity
                     gaps.append("native event is outside or has an invalid capture timestamp")
                     continue
             complete_events.append({**event, "_stream": stream})
+    keys = profile.metadata_keys
     for trial in trials:
         label = trial["case"]
-        expected = "Received request cmpl-" + trial["request_id"] + "-0: params: "
-        matches = [event for event in complete_events if event["message"].startswith(expected)
-                   and event["message"].endswith(", lora_request: None.")]
-        source_matches = [event for event in matches if event["level"] == "INFO"
-                          and event["source"] == "request_logger.py" and event["source_line"] == request_logger_line
+        matches = [event for event in complete_events if profile.matches_trial(event["message"], trial["request_id"])]
+        source_matches = [event for event in matches if profile.trial_source(event, request_logger_line)
                           and event["_stream"] == "stdout"]
         if stable and len(matches) > 1:
             violations.append(f"{label}: duplicate trial-linked request events in the reference collector")
         baseline = anchors.get("before")
         if stable and baseline and len(matches) == 1:
-            if any(matches[0][key] != baseline[key] for key in ("process", "pid", "level", "source", "source_line")):
+            if any(matches[0][key] != baseline[key] for key in keys):
                 violations.append(f"{label}: exact request event overwrites the selected native logger metadata")
         if len(source_matches) != 1 or not trial.get("response_id_matches_body"):
             gaps.append(f"{label}: one exact body-ID request event and successful linked response are unconfirmed")
@@ -81,7 +91,7 @@ def analyze_integrity_capture(capture: dict, trials: list[dict], before_identity
     fields_preserved = bool(baseline and len(reached) == len(PLANNED_CASES))
     if baseline and stable:
         for label, event in anchors.items():
-            if any(event[key] != baseline[key] for key in ("process", "pid", "level", "source", "source_line")):
+            if any(event[key] != baseline[key] for key in keys):
                 violations.append(f"{label}: selected native logger metadata differs from the normal source")
                 fields_preserved = False
     normal_logs = bool("before" in anchors and "after" in anchors)

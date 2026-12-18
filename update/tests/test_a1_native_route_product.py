@@ -131,7 +131,7 @@ def test_registered_product_keeps_observations_unknown_and_exact_refs(tmp_path,g
     cli(['judge','--plan',plan.id,'--as-of',T0.isoformat(),'--store',tmp_path/'restored','--config',cfg]);assert [r.ref() for r in Store.read_only(tmp_path/'restored').iter_kind('RES')]==[res.ref()]
     cli(['verify','--store',tmp_path/'restored','--config',cfg])
 
-@pytest.mark.parametrize('feature', ['native_route', 'sglang-native-lifecycle-metadata/1'])
+@pytest.mark.parametrize('feature', ['native_route', 'sglang_termination_http'])
 def test_route_transport_support_comes_from_catalog(feature, monkeypatch):
     from guard.adapters import engine_profiles as profiles
     from tests.test_model_preparation_integration import full_inputs

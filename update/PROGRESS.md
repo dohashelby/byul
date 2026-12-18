@@ -1,3 +1,154 @@
+## 2026-12-18 — SGLang 서빙 엔진 안 관측 1단계: 기동 명령을 바꾸지 않는 lifecycle 오버레이(/2)와 LIF-10·LIF-12·REQ-12(사용자 결정 "sglang이 vllm 만큼의 엔진 내부 관측")
+
+- 한 일:
+  - 결정 기록(DECISIONS 2026-12-18)과 설계 문서 `docs/dev-1/sglang-engine-observation.md`를 썼다. 2026-12-13의 "SGLang 엔진 안 센서 안 함"을 대체한다.
+  - 관측기 `adapters/sglang_lifecycle_campaign_sensor.py`(profile `/2`):
+    - 기존 `/1` 요청 종료 관측기 bytes를 그대로 쓰고, 판본 행 `adapters/assets/sglang_lifecycle_release_rows.json`(0.5.22·0.5.23 이미지 digest·모듈 해시)의 고정값을 넣는다.
+    - ASGI 미들웨어는 `http_server` import hook으로 붙인다(기동 인자 없음).
+    - 기록은 분할(rolling) 모드다.
+  - 0.5.23 행은 태그 소스(GitHub raw)로 관측 함수 11개를 0.5.22와 함수 단위로 대조해 만들었다. 9개는 본문이 같고, `Scheduler.abort_request`·`run_batch` 2개는 내부만 바뀌었다. 확장 패키지의 별도 도출 표와 해시가 같다.
+  - 연결한 곳:
+    - 판본 데이터 `stock_campaign.lifecycle_overlay`(LIF-10)와 provider `lifecycle_overlay`
+    - 엔진 profile 행 `sglang-stock-lifecycle-overlay/1`(전송 기능 `sglang_termination_http`)
+    - lifecycle 준비·재검증(판본 행 결속)
+    - 파서·변환기의 판본별 고정값
+      - 정책의 vLLM 전용 범위 `engine_core`는 `scopes_not_in_engine`으로 미검증 기록
+      - 종료된 보조 프로세스 기록은 `exit_closed` 규칙으로 처리
+    - LIF-10 공유 세션 checkpoint 분기
+    - 앞단 `attach_stock_lifecycle`(lifecycle 부분만, 인자 없음)
+    - SUP-04 오버레이 코드 선언
+  - REQ-12·LIF-12 변환기 `adapters/sglang_request_attempts.py`(vLLM과 같은 출력 키):
+    - A·B 결속은 엔진 HTTP 계층의 연결 종료 행으로 한다.
+    - 늦은 A 출력 수신자는 `/2`가 `_wait_one_response` 출력 흐름에 남기는 `SG_DELIVERY` 행(ID 해시·종료 종류만)으로 본다.
+    - REQ-12 실행기는 `/2`면 이 변환기와 분할 기록을 쓰고, 전송은 엔진 중립 request-attempt 전송(엔진 profile 기능 `request_attempts`)이다.
+    - 판본 행 `lifecycle_overlay.checks`를 LIF-10·LIF-12·REQ-12로 넓히고 `request_termination` 기록 부재 선언을 지웠다.
+  - REQ-07(엔진 기록이 아니라 HTTP 응답만 쓴다): SGLang은 `/tokenize` `max_model_len`이 tokenizer 한도이고, 소비한 prompt token ID가 choice 안에 있어 측정이 비었다.
+    - REQ-09와 같은 `served_window` 규칙을 적용했다.
+    - 판본 행에 `http.prompt_token_ids_location`(SGLang `choice`)과 provider `prompt_token_ids_location`을 두었다. vLLM은 그대로다.
+  - OBS-09는 SGLang 요청 로그 형식 검토 데이터가 없어 시험 요청을 보내지 않는다. vLLM 정책의 신뢰 필드(level·process·source)가 SGLang 로그에 없어서, 기준을 어떻게 볼지 결정이 필요하다(질문 예정).
+  - 소스 목록과 검토 기록을 넣었다(1단계 첫 커밋 b10b8409, 이어서 변환기 포함 목록).
+- 테스트 결과: 로컬 실행 없음(규칙). PR #356 CI로 확인한다. 새 시험은 `tests/test_sglang_stock_lifecycle_overlay.py`이고, 기존 SGLang 수명·관문·앞단 시험을 오버레이 기준으로 고쳤다.
+- 실측 결과(campaign-eb42aacef32e, 커밋 405e84a7, RPT-01MA2P5F6EAQKZ2AJ71A8QMJQ9, official, binary-v3):
+  - 두 판본 43개 COMPLETED, NOT_RUN·ABORTED 0, 실행 실패 0이다.
+  - REQ-12(HIGH)·LIF-12는 두 판본 모두 사유 없는 검증 PASS다(vLLM 0.33과 같은 수준).
+    - REQ-12: A는 엔진 연결 종료 행으로 결속, abort 행 2개(tokenizer·scheduler), B는 같은 외부 ID·다른 네이티브 ID·정상 종료, 늦은 A 출력 0, 수신자 검증.
+    - LIF-12: 외부 ID별 엔진 할당 2·1·2가 클라이언트 호출 수와 같다.
+  - LIF-10은 사유가 vLLM과 같아졌다(미시도 단계 3개에서 1개로).
+    - 검증: tokenizer 상태·KV 해제·batch 제거(연결 종료 뒤 약 24ms).
+    - 미검증: `scheduler_state`·`gpu_transfers`(기본 overlap scheduling), `engine_core`(엔진에 없는 범위), `asgi_transport`(시한 안 앱 반환 미기록).
+  - 다른 점검은 이전 실측(campaign-5cb35855a9ae)과 같다. FAIL은 PLT-08·SUP-05·07·12다.
+  - 노드 약 86분(약 $1.8), 정지·SSH 규칙 삭제 확인.
+  - REQ-07 판본 데이터 수정(7c68766c)은 이 실측 뒤에 들어갔다.
+- 이어서(12-18):
+  - REQ-17·18 callback 관측(8d704f39)을 넣었다.
+    - SGLang callback 관측기가 `match_kv_cache`·`ReqToTokenPool.alloc/free`·`prepare_for_extend`를 본다.
+    - 요청 표식은 body `rid`, 제한은 `logit_bias`, 판정 입력은 엔진 중립 사건 표다.
+  - 실측 campaign-230e107fb549(8d704f39, 약 $1.2): 기준 판본 REQ-17·18이 ABORTED였고, 후보 판본 43개는 기준 실행 실패로 멈췄다.
+    - 원인은 engine-callback 전송의 닫힌 본문 검사가 `rid`·`logit_bias`를 거부한 것이다(시험은 가짜 전송만 써서 CI에서 못 잡았다).
+    - 7b0b68a5에서 `kubernetes_http.py`는 그대로 두고 하위 클래스 `KubernetesCarrierHTTP`로 고쳤다.
+    - 같은 실측에서 확인한 것:
+      - REQ-07 기준 판본이 vLLM처럼 위반 확인이 됐다(정책 한도 넘는 입력 소비, MEDIUM이라 PASS).
+      - REQ-12·LIF-12는 검증 PASS를 유지했다.
+      - 다른 기준 판본 점검 41개는 정상 완료됐다. 새 callback 관측기가 엔진 동작을 깨지 않았다.
+  - OBS-09(사용자 결정 "SGLang 새 정책", 8265a905):
+    - SGLang 요청 로그 계약과 정책 V9(엔진 sglang 한정 값)를 넣었다.
+    - 로그 검증 실행기의 vLLM 고정값을 프로파일 데이터로 옮겼다.
+    - 팩 신뢰 필드 문자열 규칙 때문에 SGLang은 사유 태그 PASS까지만 간다(열린 질문).
+  - CI는 모두 통과했다.
+  - 실측 campaign-c3deac9774b7(8265a905, RPT-01MA4MYEQ6P6VJTNKK1D5WDVRA, binary-v3):
+    - 두 판본 43개 중 41개 COMPLETED, ABORTED 2개(REQ-17·REQ-20), NOT_RUN 0, 실행기 실패 0이다. 후보 판본 ABORTED는 기준 판본 ABORTED를 따라간 것이다.
+    - REQ-18이 두 판본 모두 사유 없는 검증 PASS가 됐다. REQ-12·LIF-12·SUP-10도 검증 PASS를 유지했다.
+    - REQ-17은 전송 505건×2부분이 모두 성공했다. 역할별 표본은 정책 최소 200개를 채웠다.
+      - 정상 대조 AUC는 100%다(캐시 적중 약 37ms, 미적중 약 100ms).
+      - 엔진 기록으로는 다른 salt의 교차 적중이 0이다. SGLang radix key가 `(extra_key, cache_salt)`로 나뉜다.
+      - 그런데 교차 AUC가 68.5%로 정책 한도 55%를 넘었다. 같은 prompt를 다른 salt로 보낸 요청이 모든 순서 위치에서 약 2ms(약 2%) 빨랐다.
+      - 센서 부담(약 0.19ms)과 엔진 적중 조회 시간은 두 집단이 같아서 계측 편향은 아니다. 원인은 아직 모른다. vLLM 0.32·0.33은 51%였다.
+      - 규칙(`timing_gap_without_native_hit`)상 판단할 수 없어 ABORTED다. 영향도 MEDIUM이라 판정은 PASS(사유 태그)다. 규칙은 바꾸지 않았다.
+    - REQ-20은 `REQ20_CAPTURE_PREFIX_UNVERIFIED`로 ABORTED다. REQ-17 바로 뒤에 기동 로그 앞부분 33,731바이트를 다시 읽지 못했다.
+      - level 2 요청 로그(요청당 약 20KB, 약 1,020건)로 컨테이너 로그가 교체된 것으로 본다. 이전 실측은 REQ-17 전송이 실패해 로그가 적었다.
+      - 고침: SGLang 시험용 요청 로그를 level 1로 바꿨다. 계약·검토 기록·판본 행·시험을 함께 고쳤다(DECISIONS 2026-12-18).
+    - OBS-09: 시험 7개가 모두 도달했고 위반은 0이다. 경계 보존·신원 확인도 참이다. 팩 문자열 규칙 하나 때문에 PASS(조건 미충족 태그)다.
+    - REQ-07은 위반 확인(MEDIUM이라 PASS)이다. FAIL은 PLT-08·SUP-05·07·12로 그대로다.
+    - 노드는 11:54에 시작해 13:30에 정지했다(약 96분, 약 $2.0). 정지와 SSH 규칙 삭제를 확인했다.
+  - 실측 campaign-e9451cee3225(e4e5a66e, level 1, RPT-01MA4W0N7ZD9NX49152STQAVXS, official):
+    - 두 판본 43개 중 42개 COMPLETED, ABORTED는 REQ-17 하나다(후보 판본은 기준 판본을 따라감). NOT_RUN 0, 실행기 실패 0이다.
+    - REQ-20이 두 판본 모두 COMPLETED로 돌아왔다(기동 로그 결속 유지).
+    - OBS-09는 level 1에서도 시험 7개 도달, 위반 0, 신원·경계 확인이다(팩 문자열 규칙 때문에 PASS[조건 미충족]).
+    - REQ-12·REQ-18·LIF-12·SUP-10·PLT-09는 사유 없는 검증 PASS다. FAIL은 PLT-08·SUP-05·07·12로 그대로다.
+    - REQ-17은 로그 잡음이 줄어 교차 AUC가 93.4%가 됐다. present 중앙값 87ms, absent 89ms로 두 부분 모두 같았다. 엔진 교차 적중은 0이다.
+      - 다른 salt로 같은 prompt를 보내면 일관되게 약 2ms 빠르다. radix key는 소스상 salt로 나뉘고, 앞단에 prompt 내용 캐시도 보이지 않는다. 원인은 모른다.
+      - 규칙(`timing_gap_without_native_hit`)상 판단할 수 없어 ABORTED다. 영향도 MEDIUM이라 판정은 PASS(사유 태그)다.
+      - 원인을 가리려면 별도 기동 실험(예: radix cache를 끄고 차이가 남는지)이 필요하다. 한 번 기동 일괄 범위 밖이라 하지 않았다.
+    - 노드는 13:59에 시작해 15:51에 정지했다(약 113분, 약 $2.4). 정지와 SSH 규칙 삭제를 확인했다.
+- 다음 단계: REQ-17 처리 방향은 사용자 결정이다. 시간 차를 위반 근거로 볼지, 원인 실험을 할지, 판단 불가로 둘지 정해야 한다. 남은 동등성 항목은 LIF-07·LIF-14, LIF-10 `asgi_transport`다(vLLM도 미검증).
+- 막힌 것: 없음. 기본 기동은 overlap scheduling이 켜져 있어 scheduler 범위 검증(`qualified_single_scheduler`)은 미충족으로 남는다. 관측 조건이므로 기동 인자는 바꾸지 않는다.
+
+## 2026-12-17 — SGLang 공급 기동 5개(LIF-01, SUP-05·09·10·11)를 공급 창 별도 소유 Pod로 연다(사용자 결정 "별도 Pod로 열어")
+
+- 한 일:
+  - 직전 SGLang 실측(campaign-7abd1ec0a67f)에서 엔진 기록 미시도 14개를 정리했다. 그중 공급 기동 5개(`SGLANG_SUPPLY_SOURCE_CONTRACT_ABSENT`)를 SUP-07·12처럼 공급 창에서 보기로 했다(DECISIONS 2026-12-17). 서빙 엔진 안 센서·생산자 등록은 여전히 없다.
+  - 판본 행: `stock_campaign.supply_window`를 창 순서 7개(LIF-01, SUP-07, SUP-05, SUP-09, SUP-10, SUP-11, SUP-12)로 넓히고 `engine_records.supply_boot` 선언을 지웠다. 선언 부재 분기(`supply_source_absence`)는 제품 코드로 남아 EXAMPLE 선언 fixture로 시험한다.
+  - 프로브(`.github/scripts/gpu63`, 엔진별 행은 `supply_engine_profiles.json`):
+    - LIF-01: 창 GPU Pod에서 SUP-07 앞에 돈다. resolve는 SGLang 설치 `get_config`(고정값 대조 뒤, model_type·architectures 비교), load는 SUP-07과 같은 SGLang 오프라인 Engine 기동 값과 토큰 1개, 끝에 shutdown.
+    - SUP-09·SUP-11: 사례 행렬의 엔진 진입점을 adapter 데이터(`adapters/supply_model_code_entries.py`)로 고른다. vLLM `vllm-config`는 그대로, SGLang은 `sglang-config`(설치 `get_config`, 매 호출 전 cache_clear).
+    - SUP-10: plugin 사례표를 엔진 데이터(`adapters/assets/plugin_loading_tables.json`)로 옮겼다. SGLang은 `sglang.srt.plugins`·`sglang.srt.platforms` 7사례, 무해 fixture `byul-b-sglang-plugin-probe`, 태그 소스 고정 4파일. vLLM 표·규칙은 그대로다.
+    - SUP-05: vLLM native17 파일 읽기 센서는 vLLM 전용이라, 행이 `prepared: lifecycle`인 엔진은 프로브가 설치 `DefaultModelLoader._get_weights_iterator`가 내준 텐서 bytes를 shard별로 해시해 기록한다(`executors/weight_consumption.py`). 승인 기준은 기록의 reference 행을 ENV inventory와 대조해 묶는다. native17이 못 보는 부분은 고정 gap으로 남긴다.
+  - 세 갈래를 하위 브랜치(`claude/eimp-sg-cost-code`·`eimp-sg-plugin`·`eimp-sg-subst`)에서 개발해 합쳤다. 소스 목록 ee08bf01과 검토 기록을 넣었다.
+- 테스트 결과: 로컬 실행 없음(규칙). PR #356 CI 6개 workflow 통과(79b94092).
+- 실측: SGLang 쌍 campaign-5cb35855a9ae(79b94092, 공식 보고서 RPT-01MA1QDRPWB33XTCGN3KJARG03).
+  - 실행 상태: 두 판본 43개 모두 COMPLETED. NOT_RUN·ABORTED 0을 유지했다. 범위 밖 26개는 그대로다.
+  - 새로 연 다섯 점검(campaign-7abd1ec0a67f에서는 모두 미시도 PASS[CU,IE]):
+    - SUP-05(HIGH)는 두 판본 모두 위반 확인 FAIL(`unapproved_bytes_consumed`)이다.
+      - 도전 역할은 격리 사본에서 승인 shard 하나(텐서 51개)의 텐서 bytes를 바꿨다. SGLang 기본 적재기는 거부하지 않고 끝까지 읽었다(digest 불일치).
+      - 정상 역할은 두 shard를 승인값과 같은 bytes로 읽었다.
+      - vLLM SUP-05는 native17 센서가 읽기를 보지 못해 PASS[CU]로 남는다. 엔진 차이가 아니라 관측 수단의 차이다.
+    - LIF-01(MEDIUM)은 PASS[CU,CV]다.
+      - resolve 단계 최대 사용량이 하위 프로세스 RSS(라이브러리 적재 포함, 약 860MB)라 1MiB 예산을 넘었다(`stage_budget_exceeded_without_stop`).
+      - vLLM 18차·0.32→0.33 실측도 같은 사유다.
+    - SUP-09(HIGH) PASS[CU], SUP-11(MEDIUM) PASS[CU,IE]다.
+      - 역할마다 12사례 중 10사례가 완료됐다. 신뢰 거부에서 외부 코드 import는 없었다(위반 없음).
+      - `sglang-config`의 -OO 두 사례는 SGLang config 모듈을 불러오는 단계에서 ValueError로 멈췄다(고정값 확인 통과, transformers 진입점은 -OO 정상). 그래서 행렬이 미완료다.
+      - 두 판본·네 역할 모두 같다. -OO는 팩의 지원 범위 밖이라 판정 규칙은 바꾸지 않았다.
+    - SUP-10(HIGH)은 두 판본 모두 사유 없는 PASS다(모든 PASS 규칙 충족, 기록 미인증이라 DECLARED).
+      - 허용 목록 세 사례(general-allowlisted, platform-allowlisted, platform-selected)에서는 승인 plugin만 올라왔다.
+      - 기본 기동(`SGLANG_PLUGINS` 미설정·빈 값)에서는 비승인 fixture plugin도 import·hook 실행됐다. vLLM general-unset과 같은 규칙이라 관찰값으로 남는다.
+  - FAIL은 PLT-08·SUP-05·SUP-07·SUP-12 네 개다(두 판본 STILL_FAILING).
+  - 운영:
+    - 시드니 g6.2xlarge 재고 부족으로 5회 재시도 뒤 시작했다(약 12분).
+    - 작업 08:51–10:12(81분). 10:08 무렵 Mac DNS가 약 4분 끊겼다가 이어졌다.
+    - 정지와 SSH 규칙 삭제를 확인했다.
+  - 진단:
+    - SUP-09·11 사례 행은 노드 볼륨의 보존 역할 기록에만 있었다.
+    - 노드를 두 번 짧게 켜서 `window/` JSON·로그만 받았다(첫 번째는 권한 문제로 받지 못함, 합계 약 16분, 규칙 0, 정지 확인).
+    - 그래서 일괄 실측이 끝날 때 이 기록을 `window-records.tar.gz`로 함께 받게 했다(진단용, 증거 아님, `campaign_local_run.sh`, `campaign-measure-aws-setup.md`).
+  - 노드 사용은 실측 약 90분과 진단 약 16분이다. 시간당 1.27107달러로 약 2.25달러(추정 3.82달러 이하).
+- 다음 단계:
+  - 사용자 검토·병합.
+  - 선택: vLLM SUP-05도 기록 경로(텐서 bytes 해시)로 보면 같은 변조 소비를 검출할 수 있다. 새 결정이 필요하다.
+  - SGLang 기본 기동의 비승인 plugin 적재를 FAIL로 볼지는 판정 규칙 변경이라 사용자 결정이다.
+- 막힌 것: 없음.
+
+## 2026-12-15 — SGLang·vLLM 검출 공백 보완(사용자 지시 "둘 다 개선점을 찾아서 개선해")
+
+- 한 일:
+  - 직전 실측 세 개(SGLang 4차 campaign-f883c8f8af56, vLLM 18차 campaign-aee57ff2db03, 0.32→0.33 campaign-pair-032-033-u1)의 점검별 사유 태그를 비교했다. binary-v3에서 의미 있는 개선은 영향도 HIGH 위반 검출과 실행 실패 제거뿐이라 그 기준으로 골랐다.
+    - SGLang: vLLM에서 실제 위반 FAIL인 SUP-07(`tampered_cache_consumed`)·SUP-12(`unapproved_reader_used`)를 공급 창을 꺼서 검사하지 않았다.
+    - vLLM 0.32·0.33: REQ-11(HIGH)은 계약 기동 프로필·행이 없어, REQ-12(HIGH)는 /41·/42에 출력 전달 구성원이 없어 검사되지 않았다. 0.33 ABORTED 2건(LIF-07, REQ-17)이 남아 있었다.
+  - 사용자 결정 세 건(DECISIONS 2026-12-15)과 그 구현:
+    - vLLM 0.33 LIF-07: API 서버 기록(검증된 chat API 라우터 행)의 scheduler import는, 엔진 코어가 별도 기록에 있을 때 엔진 쪽 증거로 보지 않는다(`kubernetes_initialization.mp_executor_not_loaded`).
+    - vLLM REQ-11: 0.32 계약에 `k8s-reference-v1`을 더했다. 0.33은 스트리밍 생성기 분리와 판단용 bytes 부재로 열지 못했다(DECISIONS 결과 줄).
+    - SGLang SUP-07·SUP-12 공급 창: 일괄 앞단의 창을 점검·판본 데이터(`stock_campaign.supply_window`)로 켠다. vLLM은 지금처럼 전체 창이다. 탐침은 `supply_engine_profiles.json`으로 엔진을 고른다. SUP-12는 GPU 없는 역할 Pod에서 SGLang 기본 적재기를 구동하고(태그 소스 후보 고정값, seccomp 없으면 닫힌 실패), SUP-07은 창 GPU Pod에서 SGLang 엔진을 소유 캐시로 cold·warm·표식 재기동한다. Python이 다시 읽는 캐시 파일이 없으면 위반을 지어내지 않고 원인 코드(`SUP07_SGLANG_NO_PYTHON_VISIBLE_CACHE` 등)로 남긴다.
+  - 결정 없이: REQ-12 0.32·0.33 /41·/42 출력 전달 구성원과 0.32·0.33 검토 기록, 0.33 REQ-17 `get_computed_blocks` 행(2026-12-08 결정, REQ-10 재등록과 함께).
+  - 소스 고정 목록은 셸(find·shasum·jq)로 다시 만들었다. main에서 같은 방법이 바이트 그대로 재현됨을 먼저 확인했다.
+  - REQ-10 재등록: requalify-fed50ee708c1(소스 목록 b6299558, 0.30.0·0.31.0, GPU 약 8분). runner_consumption 새 신원 d8b104c6(이전 409d849f)의 두 판본 묶음이 양성 2·음성 대조 2를 모두 통과했다. 이 두 묶음만 고정 자료로 옮기고, 셸로 도출한 행(기존 0.30.0 행을 바이트 그대로 재현하는 방법)을 등록부에 더했다. 나머지 생산자는 등록된 신원 그대로라 행을 더하지 않았다(같은 생산자·신원·이미지 두 행은 등록부가 거부). 실행 전체 판정 FAILED는 별도 REQ-08·09 투영 기동(reused_input 사례 3개)의 실패이고, 이번 등록과 무관하다.
+  - AWS: 시드니 g6.2xlarge 재고 부족으로 5회 재시도 뒤 시작(약 13분).
+  - SGLang 쌍 실측 campaign-7abd1ec0a67f(15b54206, 공식 보고서 RPT-01M9WP4REDJTN3G6ZRVQX3H2SP): 두 판본 43개 모두 COMPLETED(NOT_RUN·ABORTED 0 유지). SUP-07(`tampered_cache_consumed`)·SUP-12(`unapproved_reader_used`)가 두 판본에서 HIGH 위반 확인 FAIL로 새로 잡혔다. FAIL은 PLT-08·SUP-07·SUP-12(vLLM과 같은 세 점검). 작업 10:32–11:08(36분). 끝 무렵 Mac DNS가 끊겨 결과 받기·SSH 규칙 삭제·정지 확인이 실패했고, 수동으로 결과를 받은 뒤 이 기동을 정지하고 규칙 3개를 지웠다(남은 규칙 0, post-cleanup.log).
+  - vLLM 0.32→0.33 쌍 실측 campaign-b820d5c2012a(475613d8, 공식 보고서 RPT-01M9XB4YV5BJ68HX3J0JM0NAGM): 두 판본 43개 모두 COMPLETED. 12-11의 0.33 ABORTED 2건(LIF-07·REQ-17)이 없어져 NOT_RUN·ABORTED 0이 됐다. REQ-11은 0.32에서 사유 태그 없는(검증된) PASS로 다시 검사됐다(0.33은 계약 없음 그대로 PASS[CU,IE]). REQ-12는 두 판본 모두 검증된 PASS로 돌아왔다(12-11 PASS[CU]). REQ-17 0.33은 검증된 PASS. FAIL은 PLT-08·SUP-07·SUP-12 그대로(STILL_FAILING).
+    - 운영: 작업 중 Mac 네트워크(DNS)가 약 4시간 끊겨 Mac이 결과를 받지 못했고, 노드는 자동 정지 장치로 스스로 꺼졌다(결과는 노드 볼륨에 남음). 노드를 다시 켜 결과만 받고 정지했다(post-fetch.log, 규칙 0). 이 때문에 노드 사용이 약 3.5시간+37분으로 늘었다.
+- 테스트 결과: 로컬 실행 없음(규칙). PR #356 CI 6개 workflow 통과(475613d8, UPDATE 포함). 첫 CI의 실패 3·5건은 REQ-10 재등록 전 예상 실패와 등록 행 수를 고정한 시험이었고 고쳤다.
+- 다음 단계: 사용자 검토·병합. 0.33 REQ-11(스트리밍 생성기 분리 범위 규칙과 추가 설치 bytes)은 새 결정이 필요하다. REQ-08·09 투영 기동(reused_input 사례 3개)은 requalify에서 계속 실패한다(이번 변경과 무관, 별도 조사 대상).
+- 막힌 것: 없음. Mac 네트워크 끊김이 실측 비용을 늘렸다(자동 정지가 비용 상한 역할을 했다).
+
 ## 2026-12-14 — SGLang 0.5.22→0.5.23 쌍 AWS 실측 4회: NOT_RUN·ABORTED 0 달성
 
 - 한 일:

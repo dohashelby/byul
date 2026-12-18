@@ -737,3 +737,42 @@ def test_node_fit_leaves_the_decision_to_the_wait_when_it_cannot_tell(tmp_path):
     room = window.node_fit(_NodeStock([_row("run/a", "100m", init="1,1Gi;300m,1Gi;", overhead="50m,1Mi")]),
                            "kubeconfig", pod)
     assert room["requested_cpu_m"] == 1050
+
+
+# ---------------------------------------------------------------------------
+# Engine choice from data (2026-12-15 user decision: SGLang SUP-07·SUP-12 window).
+
+def test_an_unpublished_role_names_the_probe_cause_or_the_window_code():
+    assert window.unpublished_code({"published": False}) == window.UNPUBLISHED == "SUPPLY_WINDOW_ROLE_RECORD_UNPUBLISHED"
+    assert window.unpublished_code({"published": False, "gap_code": "SUP07_EXAMPLE_NO_CACHE"}) == "SUP07_EXAMPLE_NO_CACHE"
+    for code in ("free text", "", 3, None, "x" * 200, "A" * 119):
+        assert window.unpublished_code({"published": False, "gap_code": code}) == window.UNPUBLISHED
+    assert window.unpublished_code(None) == window.UNPUBLISHED
+
+
+def test_engine_profiles_are_data_and_name_only_after_main_window_checks():
+    profiles = window.engine_profiles()
+    assert profiles["schema"] == window.ENGINE_PROFILES_SCHEMA
+    assert profiles["default_engine"] in profiles["engines"]
+    for engine in profiles["engines"]:
+        checks = window.engine_profile_checks(engine)
+        assert checks and checks <= set(window.WINDOW_CHECKS)
+        assert not checks & set(window.BEFORE_MAIN_CHECKS)
+    # An engine without a profile row has no window probe.
+    assert window.engine_profile_checks("EXAMPLE-unknown") == frozenset()
+    # Every implemented window check has a vLLM and an SGLang probe row (2026-12-15 SUP-07·SUP-12, 2026-12-17 the rest).
+    assert window.engine_profile_checks("vllm") == window.engine_profile_checks("sglang") == set(window.WINDOW_CHECKS)
+
+
+def test_prepare_bundles_the_pair_engine_into_both_producers(tmp_path):
+    import zipfile
+    reference = tmp_path / "reference.json"
+    reference.write_text("{}")
+    prepared = window.prepare(tmp_path / "published", tmp_path / "producer", reference, ["SUP-12"], engine="vllm")
+    assert prepared["engine"] == "vllm" and prepared["checks"] == ["SUP-12"]
+    for side in front.SIDES:
+        with zipfile.ZipFile(prepared["producers"][side]) as bundle:
+            assert json.loads(bundle.read("supply-engine.json"))["engine"] == "vllm"
+    assert json.loads(prepared["sources"]["supply-engine.json"])["engine"] == "vllm"
+    with pytest.raises(ValueError, match="^SUPPLY_ENGINE_PROFILE_UNAVAILABLE$"):
+        window.prepare(tmp_path / "published", tmp_path / "other", reference, ["SUP-12"], engine="EXAMPLE-unknown")

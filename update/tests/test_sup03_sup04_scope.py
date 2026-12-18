@@ -187,7 +187,8 @@ def test_sglang_amendment_adds_the_pinned_sglang_images_and_launch_only():
     from guard.adapters.sglang_release_profiles import release_profile as sglang_profile
     previous = ROOT / "docs/dev-1/mvp-enterprise-policy-20261211.json"
     latest = ROOT / "docs/dev-1/mvp-enterprise-policy-20261213.json"
-    assert campaign.ENTERPRISE_DECISIONS[-1] == latest and campaign.ENTERPRISE_DECISIONS[-2] == previous
+    index = campaign.ENTERPRISE_DECISIONS.index(latest)
+    assert campaign.ENTERPRISE_DECISIONS[index - 1] == previous
     assert campaign.decision_chain_reaches(PACK.ref().model_dump(mode="json"))
     amendment = json.loads(latest.read_bytes())
     assert amendment["status"] == "CONFIRMED" and amendment["authority"]["decided_by"] == "user"
@@ -196,7 +197,7 @@ def test_sglang_amendment_adds_the_pinned_sglang_images_and_launch_only():
     assert amendment["engine_executed"] is False and amendment["observed_values_used_to_relax_policy"] is False
     decided = {(row["check_id"], row["key"]): row["value"] for row in amendment["decisions"]}
     assert list(decided) == [("SUP-04", "approved_image_digests"), ("SUP-04", "approved_launch")]
-    chain = campaign.ENTERPRISE_DECISIONS[:-1]
+    chain = campaign.ENTERPRISE_DECISIONS[:index]
 
     def before(key):
         return [row["value"] for path in chain for row in json.loads(path.read_bytes())["decisions"]

@@ -203,6 +203,35 @@
       ]
     },
     {
+      "id": "sglang-stock-lifecycle-overlay/1",
+      "engine": "sglang",
+      "versions": [
+        "0.5.22",
+        "0.5.23"
+      ],
+      "features": [
+        "request_attempts",
+        "sglang-native-lifecycle-metadata/2",
+        "sglang_termination_http"
+      ],
+      "pin_status": "candidate_tag_source",
+      "qualification": "2026-12-18 사용자 결정: 일괄 실측 기본 대상에 기동 명령을 바꾸지 않고 붙이는 SGLang 요청 수명 관측(/2). /1 관측기 bytes를 그대로 쓰고 판본 행(sglang_lifecycle_release_rows.json)의 고정값으로 설정하며, ASGI 미들웨어는 import hook으로 붙인다. REQ-12·LIF-12는 엔진 중립 request-attempt 전송(request_attempts)으로 보내고 출력 전달은 `_wait_one_response` 기록으로 본다. 0.5.23 행은 관측 함수 단위로 0.5.22와 대조했다. 태그 소스 후보이고 GPU 실측·생산자 등록은 하지 않았다. 근거 docs/dev-1/sglang-engine-observation.md."
+    },
+    {
+      "id": "sglang-stock-callback-overlay/1",
+      "engine": "sglang",
+      "versions": [
+        "0.5.22",
+        "0.5.23"
+      ],
+      "features": [
+        "engine_callback_cohort",
+        "sglang-engine-callback-metadata/1"
+      ],
+      "pin_status": "candidate_tag_source",
+      "qualification": "2026-12-18 사용자 결정 3단계: 일괄 실측 기본 대상에 기동 명령을 바꾸지 않고 센서 체인의 engine_callbacks 부분으로 붙이는 SGLang 엔진 callback 관측(REQ-17·REQ-18). 판본 행(sglang_callback_release_rows.json)의 고정값으로 mem_cache.common.match_kv_cache, ReqToTokenPool.alloc·free, ScheduleBatch.prepare_for_extend를 감싸고, 기록은 vLLM callback 봉투(세션 키 HMAC 요청 지문)로 남긴 뒤 엔진 중립 행(prefix_lookup·slot_assign·slot_release·sampler_state)으로 바꿔 읽는다. 요청 표식은 본문 rid, 요청별 제한은 logit_bias다. native_lifecycle 기능은 주지 않는다(engine_callback_cohort만). 0.5.23 행은 관측 함수 단위로 0.5.22와 대조했다. 태그 소스 후보이고 GPU 실측·생산자 등록은 하지 않았다. 근거 docs/dev-1/sglang-engine-observation.md 7절."
+    },
+    {
       "id": "sglang-stock-campaign-http/1",
       "engine": "sglang",
       "versions": [
@@ -222,6 +251,19 @@
         "template_supply",
         "unix_ipc"
       ]
+    },
+    {
+      "id": "sglang-supply-window-weight-consumption/1",
+      "engine": "sglang",
+      "versions": [
+        "0.5.22",
+        "0.5.23"
+      ],
+      "features": [
+        "supply_weight_consumption_record"
+      ],
+      "pin_status": "candidate_tag_source",
+      "qualification": "SUP-05 기록 경로(2026-12-17 사용자 결정, 공급 창 별도 소유 Pod). 이 판본에는 제품 native 파일 읽기 센서(native17)가 없어 native 경로로 읽지 않고, 역할 탐침이 설치 기본 적재기(loader.py·weight_utils.py 태그 소스 후보 고정값, .github/scripts/gpu63/supply_engine_profiles.json)를 격리 사본에 구동해 보고한 파일별 소비 digest(파일 head + iterator가 내준 tensor bytes, 데이터 오프셋 순서)를, 기록에 함께 실린 승인 manifest 파일 행의 inventory SHA-256이 ENV 모델 inventory와 같을 때만 그 승인 SHA-256과 대조한다(executors/weight_consumption.py, native17 scope와 같은 결속). 기록 생산자는 인증되지 않아 그 한계는 gap으로 남고, 설치 bytes 대조·GPU 실측 전이다."
     },
     {
       "id": "vllm-configured-lifecycle-rows/1",

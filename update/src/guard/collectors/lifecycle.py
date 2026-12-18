@@ -16,6 +16,8 @@ from guard.adapters import vllm_termination_sensor as termination_sensor
 from guard.adapters import vllm_fault_sensor as fault_sensor,vllm_fault_control as fault_control,vllm_fault_runtime as fault_runtime
 from guard.adapters import sglang_request_termination_sensor as sglang_sensor
 from guard.adapters import sglang_termination_launcher as sglang_launcher
+from guard.adapters import sglang_lifecycle_campaign_sensor as sglang_campaign
+from guard.adapters import sglang_lifecycle_release_rows as sglang_rows
 from guard.adapters import vllm_safe_open_mapping_sensor as mapping_sensor
 from guard.adapters import vllm_ready_endpoint_sensor as endpoint_sensor,vllm_ready_endpoint_contract as endpoint_contract
 from guard.adapters import vllm_worker_generation_sensor as generation_sensor,vllm_worker_generation_contract as generation_contract
@@ -148,10 +150,14 @@ def _release_variant_dependencies(profile):
     }
 
 
-def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fault_control_target_sha256=None):
-    selected = release_rows if release_rows.contains(profile) else campaign_sensor if _is_campaign(profile) else release_observation if _is_release_variant(profile) else configured if configured.contains(profile) else fault_sensor if profile==fault_sensor.PROFILE else sglang_sensor if profile==sglang_sensor.PROFILE else termination_sensor if profile==termination_sensor.PROFILE else sensor if profile in (None, sensor.PROFILE) else online if profile == online.PROFILE else attempt if profile == attempt.PROFILE else output_sensor if profile == output_sensor.PROFILE else stream_sensor if profile == stream_sensor.PROFILE else rank_sensor if profile == rank_sensor.PROFILE else init_sensor if profile == init_sensor.PROFILE else profiler_sensor if profile == profiler_sensor.PROFILE else weight_sensor if profile == weight_sensor.PROFILE else read_sensor if profile == read_sensor.PROFILE else mapping_sensor if profile == mapping_sensor.PROFILE else startup_sensor if profile == startup_sensor.PROFILE else joint_sensor if profile == joint_sensor.PROFILE else generation_sensor if profile == generation_sensor.PROFILE else endpoint_sensor if profile == endpoint_sensor.PROFILE else release_sensor if profile == release_sensor.PROFILE else init_release if profile == init_release.PROFILE else None
+def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fault_control_target_sha256=None, release=None):
+    """`release` names the SGLang release of the stock-overlay profile (2026-12-18) and only that profile."""
+    selected = release_rows if release_rows.contains(profile) else campaign_sensor if _is_campaign(profile) else release_observation if _is_release_variant(profile) else configured if configured.contains(profile) else fault_sensor if profile==fault_sensor.PROFILE else sglang_sensor if profile==sglang_sensor.PROFILE else sglang_campaign if profile==sglang_campaign.PROFILE else termination_sensor if profile==termination_sensor.PROFILE else sensor if profile in (None, sensor.PROFILE) else online if profile == online.PROFILE else attempt if profile == attempt.PROFILE else output_sensor if profile == output_sensor.PROFILE else stream_sensor if profile == stream_sensor.PROFILE else rank_sensor if profile == rank_sensor.PROFILE else init_sensor if profile == init_sensor.PROFILE else profiler_sensor if profile == profiler_sensor.PROFILE else weight_sensor if profile == weight_sensor.PROFILE else read_sensor if profile == read_sensor.PROFILE else mapping_sensor if profile == mapping_sensor.PROFILE else startup_sensor if profile == startup_sensor.PROFILE else joint_sensor if profile == joint_sensor.PROFILE else generation_sensor if profile == generation_sensor.PROFILE else endpoint_sensor if profile == endpoint_sensor.PROFILE else release_sensor if profile == release_sensor.PROFILE else init_release if profile == init_release.PROFILE else None
     if selected is None:
         raise ValueError("LIFECYCLE_PROFILE_UNAVAILABLE")
+    if (selected is sglang_campaign) != (release is not None):
+        raise ValueError("LIFECYCLE_RELEASE_SELECTION_INVALID")
+    release_row = sglang_rows.row(release) if selected is sglang_campaign else None
     if selected is fault_sensor:
         if not fault_control.fingerprint(fault_control_target_sha256):raise ValueError('FAULT_CONTROL_TARGET_REQUIRED')
     elif fault_control_target_sha256 is not None:raise ValueError('FAULT_CONTROL_PROFILE_REQUIRED')
@@ -246,6 +252,15 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
         if hashlib.sha256(base_raw).hexdigest() != sglang_sensor.BASE8_SHA256:
             raise ValueError("LIFECYCLE_ATTEMPT_DEPENDENCY_UNAVAILABLE")
         values["guard_lifecycle_base.py"] = base_raw
+    elif selected is sglang_campaign:
+        # The /1 observer bytes unchanged, the base8 sink and the release rows the wrapper selects from.
+        for filename, module_file, digest in (("guard_lifecycle_base.py", sensor.__file__, sglang_sensor.BASE8_SHA256),
+                (sglang_rows.OBSERVER_ASSET, sglang_sensor.__file__, sglang_campaign.OBSERVER_SHA256),
+                (sglang_rows.ROWS_ASSET, str(sglang_rows.ROWS_FILE), sglang_campaign.ROWS_SHA256)):
+            raw = Path(module_file).read_bytes()
+            if hashlib.sha256(raw).hexdigest() != digest:
+                raise ValueError("SGLANG_CAMPAIGN_DEPENDENCY_UNAVAILABLE")
+            values[filename] = raw
     elif selected is configured:
         base_raw = Path(sensor.__file__).read_bytes()
         if hashlib.sha256(base_raw).hexdigest() != configured.runtime_spec(profile)['base_sha256']:
@@ -309,8 +324,8 @@ def prepare_assets(output, repository, *, profile=None, model_read_scope=None,fa
                 stream.write(data)
         assets[name] = {"sha256":hashlib.sha256(data).hexdigest(),"bytes":len(data)}
     manifest = {"schema":"guard-lifecycle-assets/1", "profile":selected_profile, "session":session,
-        "public_commit":profiles.public_commit(selected_profile), "assets":assets,
-        "source_sha256":profiles.source_hashes(selected_profile), "engine_started":False,
+        "public_commit":release_row["commit"] if release_row else profiles.public_commit(selected_profile), "assets":assets,
+        "source_sha256":dict(release_row["source_sha256"]) if release_row else profiles.source_hashes(selected_profile), "engine_started":False,
         "image_contents_verified":False, "product_connected":False}
     if selected is fault_sensor:manifest['fault_control_target_sha256']=fault_control_target_sha256
     if model_read:manifest['model_read_scope']=scope_contract.scope_summary(scope)
@@ -335,6 +350,8 @@ def _prepared_asset_names(profile, *, fixed_dependencies, worker_dependencies, v
         return with_base | {'fault-control-settings.json', *fault_sensor.ASSETS}
     if profile == sglang_sensor.PROFILE:
         return with_base | {'guard_sglang_launcher.py'}
+    if profile == sglang_campaign.PROFILE:
+        return with_base | {sglang_rows.OBSERVER_ASSET, sglang_rows.ROWS_ASSET}
     if profile in _MODEL_READ_PROFILES:
         names = with_base | {'guard_weight_iteration.py', 'model-read-scope.json', *worker_dependencies}
         return names | {'guard_file_read_scope.py'} if profile in _MAPPING_PROFILES else names
@@ -372,6 +389,18 @@ def _request_binding_key_hex(raw, session, *, status=None):
     return key['key_hex']
 
 
+def _release_pins_match(profile, manifest):
+    """The manifest's image digest and module pins: the profile's own, or its release row's (SGLang /2)."""
+    if profile == sglang_campaign.PROFILE:
+        try:
+            row = sglang_rows.by_commit(manifest["public_commit"])
+        except (TypeError, ValueError):
+            return False
+        return manifest["source_sha256"] == row["source_sha256"]
+    return (manifest["public_commit"] == profiles.public_commit(profile)
+            and manifest["source_sha256"] == profiles.source_hashes(profile))
+
+
 def load_prepared(path, *, expected_sha256=None):
     path = Path(path)
     if expected_sha256 is None:
@@ -395,8 +424,7 @@ def load_prepared(path, *, expected_sha256=None):
             or (not model_read and len(raw_manifest) > 16384)
             or manifest["schema"] != "guard-lifecycle-assets/1"
             or profile not in profiles.SCHEMAS
-            or manifest["public_commit"] != profiles.public_commit(profile)
-            or manifest["source_sha256"] != profiles.source_hashes(profile)
+            or not _release_pins_match(profile, manifest)
             or type(manifest["session"]) is not str or re.fullmatch(r"[0-9a-f]{32}", manifest["session"]) is None
             or manifest["engine_started"] is not False or manifest["image_contents_verified"] is not False
             or manifest["product_connected"] is not False
@@ -454,6 +482,10 @@ def load_prepared(path, *, expected_sha256=None):
             raise ValueError('SGLANG_LAUNCH_DEPENDENCY_UNAVAILABLE')
         if profile == sglang_sensor.PROFILE and name == "guard_lifecycle_base.py" and actual_sha256 != termination_sensor.BASE8_SHA256:
             raise ValueError("LIFECYCLE_TERMINATION_DEPENDENCY_UNAVAILABLE")
+        if profile == sglang_campaign.PROFILE and actual_sha256 != {
+                "guard_lifecycle_base.py": sglang_sensor.BASE8_SHA256, sglang_rows.OBSERVER_ASSET: sglang_campaign.OBSERVER_SHA256,
+                sglang_rows.ROWS_ASSET: sglang_campaign.ROWS_SHA256}.get(name, actual_sha256):
+            raise ValueError("SGLANG_CAMPAIGN_DEPENDENCY_UNAVAILABLE")
         if configured.contains(manifest['profile']) and name == 'guard_lifecycle_base.py':
             if actual_sha256 != configured.runtime_spec(manifest['profile'])['base_sha256']:
                 raise ValueError('CONFIGURED_LIFECYCLE_BASE_UNAVAILABLE')
@@ -551,6 +583,14 @@ def validate_session_binding(env,target,source,prepared):
     from guard.adapters.engine_profiles import require
     if prepared['profile']==release_observation.RANK_PROFILE:
         require(env.engine.name,env.engine.version,'rank_release_rows')
+    if prepared['profile']==sglang_campaign.PROFILE:
+        # The stock-overlay recording binds to one release row: its image digest and version (2026-12-18).
+        try:
+            require(env.engine.name, env.engine.version, sglang_campaign.PROFILE)
+        except ValueError:
+            raise ValueError('LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED') from None
+        if not sglang_rows.matches(prepared['public_commit'], env.engine.version, env.engine.image_digest):
+            raise ValueError('LIFECYCLE_RELEASE_ENGINE_UNSUPPORTED')
     if prepared['profile'] in {fault_sensor.PROFILE, rank_sensor.PROFILE, attempt.PROFILE, output_sensor.PROFILE, stream_sensor.PROFILE, online.PROFILE}:
         try:
             require(env.engine.name, env.engine.version, 'native_lifecycle')

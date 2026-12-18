@@ -565,10 +565,19 @@ def test_campaign_policy_is_the_confirmed_decision_chain():
     checks = campaign.single_gpu_checks(pack)
     policy = front.campaign_policy(pack, checks, datetime.now(timezone.utc) + timedelta(hours=3))
     assert policy.status == PolicyStatus.CONFIRMED and policy.data_origin == DataOrigin.DECLARED
-    # The last amendment (2026-12-13: VE-NURI also approves the SGLang 0.5.22·0.5.23 release images and launch)
-    # confirms the chain.
-    assert policy.confirmed_by == "user" and policy.confirmed_at.isoformat().startswith("2026-12-13")
+    # The last amendment (2026-12-18 "SGLang 새 정책": SGLang-scoped OBS-09 values) confirms the chain.
+    assert policy.confirmed_by == "user" and policy.confirmed_at.isoformat().startswith("2026-12-18")
     assert policy.source_document_sha256 == campaign.enterprise_policy_values(pack, checks)[1]
+    # Without an engine the policy keeps the unscoped (vLLM) OBS-09 values; the SGLang pair policy reads the
+    # SGLang-scoped ones over the same decision chain (same source digest).
+    assert policy.values["OBS-09"]["collector_profile"] == "guard-vllm-native-info-v1"
+    sglang = front.campaign_policy(pack, checks, datetime.now(timezone.utc) + timedelta(hours=3), engine="sglang")
+    assert sglang.values["OBS-09"] == {"collector_profile": "guard-sglang-request-log-v1",
+                                       "required_trusted_fields": ["timestamp", "event"],
+                                       "client_request_id_trust": "untrusted_correlation"}
+    assert {key: value for key, value in sglang.values.items() if key != "OBS-09"} == {
+        key: value for key, value in policy.values.items() if key != "OBS-09"}
+    assert sglang.source_document_sha256 == policy.source_document_sha256
 
 
 def test_main_side_requests_leave_room_for_the_four_before_main_role_pods():

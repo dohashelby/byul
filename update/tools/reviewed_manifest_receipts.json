@@ -1915,6 +1915,71 @@
       "manifest_sha256": "76802682fb8c153b71a96d84e3db9329714b92096512044dcc2f506da68ad9ab",
       "reviewed_by": "Codex / SUP-03 shared scoped inventory for both callback transports, retaining original profile selection",
       "reviewed_at": "2026-12-17T09:56:43+00:00"
+    },
+    {
+      "manifest_sha256": "b629955827affd9222393b5855381bece21ba6e63aae957ec672124f4e908808",
+      "reviewed_by": "Claude / 12-15 개선(LIF-07 0.33·REQ-17 0.33 행·REQ-11 0.32·REQ-12 0.32·0.33) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-15T09:44:10+00:00"
+    },
+    {
+      "manifest_sha256": "b9643fea8f6403984f4544d2d52a13add81dd3e072d87cf0e3e9f1bb82c24d2e",
+      "reviewed_by": "Claude / 12-15 개선(SGLang SUP-07·SUP-12 공급 창 판본 행) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-15T10:01:56+00:00"
+    },
+    {
+      "manifest_sha256": "089238a0d6bbfee310363ead5ec34c96df84937d2962a93b66603c6213802599",
+      "reviewed_by": "Claude / 12-15 REQ-10 재등록(requalify-fed50ee708c1 runner_consumption 2행) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-15T10:31:20+00:00"
+    },
+    {
+      "manifest_sha256": "ee08bf018bee046e8345f32ab97b36cb02cac8d3d92bbe0126505bf698eb89fc",
+      "reviewed_by": "Claude / 12-17 SGLang 공급 창 LIF-01·SUP-05·09·10·11 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-17T08:21:05+00:00"
+    },
+    {
+      "manifest_sha256": "cfd66be58d0756017d0874e1b2cfb9dfc2d60651dbc39ef7938e3c06b14ef526",
+      "reviewed_by": "Claude / 12-17 main 병합(#358·#341)과 SGLang 공급 창 5개 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-17T13:04:01+00:00"
+    },
+    {
+      "manifest_sha256": "b10b8409acc8a57eb1002a34e5388a1f647f0255f6929b8303a8d08b20fc65bd",
+      "reviewed_by": "Claude / 12-18 SGLang 엔진 안 관측 1단계(/2 오버레이·LIF-10) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-17T17:11:15+00:00"
+    },
+    {
+      "manifest_sha256": "b5b7d53ace9eb04fa1441963c76b5152a6351b63ae279bd3af077a6b577fb62e",
+      "reviewed_by": "Claude / 12-18 SGLang REQ-12·LIF-12 변환기·출력 전달 기록(/2) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-17T17:20:13+00:00"
+    },
+    {
+      "manifest_sha256": "b9cffe36d080aa6ae31fd5b8eeaf2c8dd22b99afccbdfe24e8f4f56f2af62bff",
+      "reviewed_by": "Claude / 12-18 SGLang REQ-07 판본 데이터(tokenizer 한도·choice token ID) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-17T17:48:39+00:00"
+    },
+    {
+      "manifest_sha256": "8c3b4c713cbf722747c63d813af772e44a9305b375281ca8388f53a77880ee1a",
+      "reviewed_by": "Claude / 12-18 REQ-07 실행기 bytes 변경에 맞춘 REQ-13 helper 고정값 / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-17T18:17:28+00:00"
+    },
+    {
+      "manifest_sha256": "4634b52c6282b5e39a7180ff49b7e6cd5174aec9b934a414c34944be2cc087f2",
+      "reviewed_by": "Claude / 12-18 SGLang REQ-17·18 callback 관측(엔진 중립 cohort 행) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-18T04:06:03+00:00"
+    },
+    {
+      "manifest_sha256": "79c440979070b5c2d60f18e10ff4e7f755884ed7a6062f18dd3a8957eebbf3eb",
+      "reviewed_by": "Claude / 12-18 SGLang callback 요청 표식 전송(kubernetes_http 불변 하위 클래스) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-18T10:47:49+00:00"
+    },
+    {
+      "manifest_sha256": "e3b9bc7fffe9c5a08fb5730b0d6d70b6c34b692d4bb6db9e5189eeac6344832b",
+      "reviewed_by": "Claude / 12-18 SGLang OBS-09 로그 계약·정책 V9(엔진별 결정) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-18T11:24:10+00:00"
+    },
+    {
+      "manifest_sha256": "91c0eb16c55e078bec44d8633207dc525dbff41bde13b0949bfad3b496f89249",
+      "reviewed_by": "Claude / 12-18 SGLang 시험용 요청 로그 level 1(REQ-20 로그 교체 대응) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-18T13:41:26+00:00"
     }
   ]
 }

@@ -1,0 +1,582 @@
+{
+  "schema": "guard-obs09-native-log-review/1",
+  "check_id": "OBS-09",
+  "contract_profile": "sglang-request-log-text/1",
+  "reviewer": "Claude / B 검토 면제(사용자 결정 5, 2026-11-12)",
+  "reviewed_at": "2026-12-18",
+  "decision": "사용자 결정 2026-12-18 \"SGLang 새 정책\" (update/DECISIONS.md 2026-12-18): SGLang OBS-09는 SGLang 요청 로그가 실제로 쓰는 필드로 자체 계약과 정책 값을 둔다.",
+  "method": "Tag sources of the two release commits (raw.githubusercontent.com/sgl-project/sglang/<commit>/python/<path>), hashed with shasum -a 256. Spans are 1-based inclusive line ranges; span_sha256 is SHA-256 of those '\\n'-terminated lines (sed -n 'a,bp' | shasum -a 256). The two releases are compared span by span; regions are the differing lines. These are candidate pins: the installed bytes of the pinned images are not compared yet (pin_status candidate_pin).",
+  "sources": {
+    "0.5.22": {
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "basis": "tag source (candidate pin)"
+    },
+    "0.5.23": {
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "basis": "tag source (candidate pin)"
+    }
+  },
+  "files": {
+    "sglang/srt/utils/request_logger.py": {
+      "0.5.22": {
+        "sha256": "d251e50b83fc6bd5723676d3b04114ea38780ccbfa81a3179835c334d1e01463",
+        "bytes": 12002
+      },
+      "0.5.23": {
+        "sha256": "1882805d725d04b928887bf7953d80275f377d2fd8439c2e4fca5d40ddbd2e8f",
+        "bytes": 13172
+      }
+    },
+    "sglang/srt/utils/log_utils.py": {
+      "0.5.22": {
+        "sha256": "aa0c540a2c171c54412ab07655705fd057feeef9c45e67b0fc5f30dcedb066f7",
+        "bytes": 2203
+      },
+      "0.5.23": {
+        "sha256": "aa0c540a2c171c54412ab07655705fd057feeef9c45e67b0fc5f30dcedb066f7",
+        "bytes": 2203
+      }
+    },
+    "sglang/srt/managers/tokenizer_manager.py": {
+      "0.5.22": {
+        "sha256": "c4300627da6161c7ec52998a4bf7ae13d19acf7bf3d075ed9de991097a73f355",
+        "bytes": 176560
+      },
+      "0.5.23": {
+        "sha256": "bc18c6a24cb43329d4180d7a90b58533684e0f7787deb93b71397ff5ef7c38ba",
+        "bytes": 177003
+      }
+    },
+    "sglang/srt/managers/io_struct.py": {
+      "0.5.22": {
+        "sha256": "3d01e239ffb7918d7ab6959544007d8ec785932f548430b8dac8243a0afbbec0",
+        "bytes": 110227
+      },
+      "0.5.23": {
+        "sha256": "0518aa62b3d864be6f4d76a7fcf14720a2f5854b557df19ddd8ea717de62cb57",
+        "bytes": 111191
+      }
+    },
+    "sglang/srt/entrypoints/openai/serving_completions.py": {
+      "0.5.22": {
+        "sha256": "642466ebe647f405daf2ac01877b75d9bbd833b6303a32911d2274dd2a08836d",
+        "bytes": 28494
+      },
+      "0.5.23": {
+        "sha256": "3cbac5afe3aef96e66e583a899cdc8f875696558a942919426d5068937b782aa",
+        "bytes": 28555
+      }
+    },
+    "sglang/srt/entrypoints/openai/serving_base.py": {
+      "0.5.22": {
+        "sha256": "7ba9861f05e35aae3d3612c0f4a3a333a343e9dc24d6935f2a42012f5be3662a",
+        "bytes": 11077
+      },
+      "0.5.23": {
+        "sha256": "6bc4a06b15dfb33fab941089efdb8517b1d00b059c34a4dfa225e081cef70442",
+        "bytes": 11419
+      }
+    },
+    "sglang/srt/utils/common.py": {
+      "0.5.22": {
+        "sha256": "5423d1bb153e72852306934ab56ee0b3eccab8b3ec6395dc9da0fea79f7e74da",
+        "bytes": 177323
+      },
+      "0.5.23": {
+        "sha256": "60c3b514fcaba47dce2b1f7b74484db809c0d635ba646d94554552170cf01d73",
+        "bytes": 177485
+      }
+    },
+    "sglang/srt/arg_groups/fields/observability.py": {
+      "0.5.22": {
+        "sha256": "b8b5086afdff9fcbc65934b1fbf948188067cebc822cc67452881dbc78c1ce92",
+        "bytes": 11475
+      },
+      "0.5.23": {
+        "sha256": "b8b5086afdff9fcbc65934b1fbf948188067cebc822cc67452881dbc78c1ce92",
+        "bytes": 11475
+      }
+    }
+  },
+  "points": [
+    {
+      "id": "logger-handler",
+      "path": "sglang/srt/utils/log_utils.py",
+      "qualname": "_create_logger_with_handler",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          48,
+          57
+        ],
+        "0.5.23": [
+          48,
+          57
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "845acd3169a35ac4e8eb745d42cb00adc8acceb97bb2bd3d79807b759b8167b5",
+        "0.5.23": "845acd3169a35ac4e8eb745d42cb00adc8acceb97bb2bd3d79807b759b8167b5"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "The request log target: logger level INFO, propagate False, and (once) a handler with logging.Formatter('[%(asctime)s] %(message)s', datefmt='%Y-%m-%d %H:%M:%S'). Every request log line is '[YYYY-MM-DD HH:MM:SS] <message>' with no level, process or source field; the time is the only formatter field. propagate False keeps these records out of the root handler configured by configure_logger."
+    },
+    {
+      "id": "log-targets",
+      "path": "sglang/srt/utils/log_utils.py",
+      "qualname": "create_log_targets",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          15,
+          20
+        ],
+        "0.5.23": [
+          15,
+          20
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "aa6b36c00335074765dacdbfdca3c38b3a5188360ad1fecfbfb0d9f9aeec4c67",
+        "0.5.23": "aa6b36c00335074765dacdbfdca3c38b3a5188360ad1fecfbfb0d9f9aeec4c67"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "Without --log-requests-target the only target is the stdout logger; any target value adds file loggers. The reviewed launch carries no --log-requests-target (argv family check)."
+    },
+    {
+      "id": "log-target-stdout",
+      "path": "sglang/srt/utils/log_utils.py",
+      "qualname": "_create_log_target_stdout",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          29,
+          32
+        ],
+        "0.5.23": [
+          29,
+          32
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "32d4f374001e58423d3f01d920182212d2ea8cf89d5b9e4916b2123e225ffb08",
+        "0.5.23": "32d4f374001e58423d3f01d920182212d2ea8cf89d5b9e4916b2123e225ffb08"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "StreamHandler(sys.stdout) on the logger '<module>.stdout'."
+    },
+    {
+      "id": "request-logger-received",
+      "path": "sglang/srt/utils/request_logger.py",
+      "qualname": "RequestLogger.log_received_request",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          89,
+          130
+        ],
+        "0.5.23": [
+          94,
+          135
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "253fc9dc3fe987b5848198482d6f78ca42b9df4feec665c9ea736d3b7806c816",
+        "0.5.23": "253fc9dc3fe987b5848198482d6f78ca42b9df4feec665c9ea736d3b7806c816"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "Text format writes exactly one record 'Receive: obj=' + _dataclass_to_string_truncated(obj) + headers_str. headers_str is present only for whitelisted headers (x-smg-routing-key and SGLANG_LOG_REQUEST_HEADERS, kept empty by the contract); the trials send neither, so the message ends with the dataclass ')'. json format (--log-requests-format json) is outside the contract (argv family check)."
+    },
+    {
+      "id": "request-logger-openai",
+      "path": "sglang/srt/utils/request_logger.py",
+      "qualname": "RequestLogger.log_openai_received_request",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          132,
+          158
+        ],
+        "0.5.23": [
+          137,
+          163
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "bb4917719c9df54603157a5a63f30a369f929115a48887608f692ff5990c333b",
+        "0.5.23": "bb4917719c9df54603157a5a63f30a369f929115a48887608f692ff5990c333b"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "Only level >= 2 writes 'Receive OpenAI: obj={...}' (the raw request model_dump, body rid as repr); at the contract's level 1 the record is not written. If it appears it is a separate event head (ReceiveOpenAI), never the trial event."
+    },
+    {
+      "id": "request-logger-finished",
+      "path": "sglang/srt/utils/request_logger.py",
+      "qualname": "RequestLogger.log_finished_request",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          160,
+          192
+        ],
+        "0.5.23": [
+          165,
+          197
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "4a464b09058a899da1720f1825eb5048b09b33809c6ace3333dea2d964ef2ed3",
+        "0.5.23": "4a464b09058a899da1720f1825eb5048b09b33809c6ace3333dea2d964ef2ed3"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "'Finish: obj=<GenerateReqInput(...)>, out={...}' after the response; a separate event head (Finish), never the trial event."
+    },
+    {
+      "id": "request-logger-metadata",
+      "path": "sglang/srt/utils/request_logger.py",
+      "qualname": "RequestLogger._compute_metadata",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          194,
+          234
+        ],
+        "0.5.23": [
+          199,
+          239
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "920f62dfa394f4e2b932dec4d61dbffda272d241ed90d9eb22620114f100821c",
+        "0.5.23": "920f62dfa394f4e2b932dec4d61dbffda272d241ed90d9eb22620114f100821c"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "Level 1: max_length 1 << 30 and skipped field names text, input_ids, input_embeds, image_data, audio_data, video_data, lora_path (output: text, output_ids, embedding). rid is not skipped, so it is rendered in full by repr (trial IDs are at most 512 bytes) and prompt text and token IDs are not written. Levels 0/2/3 change skipped fields or truncation and are outside the contract."
+    },
+    {
+      "id": "request-logger-log",
+      "path": "sglang/srt/utils/request_logger.py",
+      "qualname": "RequestLogger._log",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          236,
+          238
+        ],
+        "0.5.23": [
+          241,
+          243
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "a1a6f5a240fedf08402e94dad38cfc3cf9ab2a7a88e6bb0f6bf95e16cfbe0667",
+        "0.5.23": "a1a6f5a240fedf08402e94dad38cfc3cf9ab2a7a88e6bb0f6bf95e16cfbe0667"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "One logger.info(msg) per target: one record, one formatter call."
+    },
+    {
+      "id": "request-logger-render",
+      "path": "sglang/srt/utils/request_logger.py",
+      "qualname": "_dataclass_to_string_truncated",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          242,
+          289
+        ],
+        "0.5.23": [
+          273,
+          313
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "5af6f0764bd783cbdc505339456a0355d852c777043715731c831e356c1423fd",
+        "0.5.23": "196b7386a37eaeec9dd5e5e5aa193ae9006bcabd2c25b7af1555511de9455d52"
+      },
+      "same_text": false,
+      "regions": [
+        {
+          "0.5.22": [
+            257,
+            289
+          ],
+          "0.5.23": [
+            288,
+            313
+          ],
+          "kind": "code",
+          "change": "0.5.23 redacts watermark secrets per field name (_redact_field: watermark_key, watermark_key_b and watermark_config become <redacted>; watermark, sampling_params and preferred_sampling_params are walked) and only when watermarking is enabled or no server config is published (_maybe_redact_watermark_secrets); 0.5.22 walks the whole dataclass or dict through redact_watermark_secrets. The string branch (repr(data) up to max_length) and the dataclass rendering (class name, '(', 'field=value' items joined by ', ' in dataclasses.fields order, ')') are the same.",
+          "judgment": "non_affecting",
+          "reasoning": "rid is a str under the field name rid, which is not a watermark field name in either release, and redact_watermark_secrets returns a str unchanged in 0.5.22; both releases render it as repr(rid). Python repr escapes CR as \\r and LF as \\n, so a trial ID never adds a physical line, and the expected trial head is computed on the host with the same repr."
+        }
+      ],
+      "meaning_holds": true,
+      "reasoning": "Renders GenerateReqInput as GenerateReqInput(rid=<repr>, ...), leaving out the level's skipped field names (rid is never skipped). Field order is dataclasses.fields() order in both releases."
+    },
+    {
+      "id": "generate-req-input-head",
+      "path": "sglang/srt/managers/io_struct.py",
+      "qualname": "GenerateReqInput",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          176,
+          180
+        ],
+        "0.5.23": [
+          176,
+          180
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "5e309c03f4cf3c8020078303a8ccafab87edb14045b08c283bec4e2ee4c23b45",
+        "0.5.23": "5e309c03f4cf3c8020078303a8ccafab87edb14045b08c283bec4e2ee4c23b45"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "GenerateReqInput is a plain @dataclass (no base class) whose first field is rid; kw_only=True changes only __init__ parameter order, not dataclasses.fields() order. So the trial event starts 'Receive: obj=GenerateReqInput(rid=' + repr(rid) + ', '."
+    },
+    {
+      "id": "tokenizer-manager-init",
+      "path": "sglang/srt/managers/tokenizer_manager.py",
+      "qualname": "TokenizerManager.init_request_logging_and_dumping",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          721,
+          729
+        ],
+        "0.5.23": [
+          736,
+          744
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "6d6a66cdbeab9d17fdfe86656343489fb5735e56ae6aa988b78635c3e4179275",
+        "0.5.23": "6d6a66cdbeab9d17fdfe86656343489fb5735e56ae6aa988b78635c3e4179275"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "The request logger takes log_requests, level, format and target from the launch arguments only."
+    },
+    {
+      "id": "tokenizer-manager-generate",
+      "path": "sglang/srt/managers/tokenizer_manager.py",
+      "qualname": "TokenizerManager.generate_request",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          903,
+          937
+        ],
+        "0.5.23": [
+          902,
+          936
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "29d1a94914d93c0f4533bd04e043e316992f27354589bfd05da8138f87de53a2",
+        "0.5.23": "29d1a94914d93c0f4533bd04e043e316992f27354589bfd05da8138f87de53a2"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "normalize_batch_and_arguments() runs before log_received_request; a single request keeps its string rid, so one Receive record per request carries the body rid."
+    },
+    {
+      "id": "tokenizer-manager-finish",
+      "path": "sglang/srt/managers/tokenizer_manager.py",
+      "qualname": "TokenizerManager._wait_one_response",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          2029,
+          2033
+        ],
+        "0.5.23": [
+          2030,
+          2034
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "f301f7ef29b470301071392ba769e228b3f45cd462af99e9779fd3d48d2fa976",
+        "0.5.23": "f301f7ef29b470301071392ba769e228b3f45cd462af99e9779fd3d48d2fa976"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "log_finished_request once the request finishes."
+    },
+    {
+      "id": "completion-rid",
+      "path": "sglang/srt/entrypoints/openai/serving_completions.py",
+      "qualname": "OpenAIServingCompletion._convert_to_internal_request",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          134,
+          134
+        ],
+        "0.5.23": [
+          134,
+          134
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "f164442eb919baf4f0e6aaf6a2e7d61ba577b2740410b663aa2ec399352166cc",
+        "0.5.23": "f164442eb919baf4f0e6aaf6a2e7d61ba577b2740410b663aa2ec399352166cc"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "The completion body field rid becomes GenerateReqInput.rid (the carrier is the body field rid, not request_id)."
+    },
+    {
+      "id": "completion-id",
+      "path": "sglang/srt/entrypoints/openai/serving_completions.py",
+      "qualname": "OpenAIServingCompletion._build_completion_response",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          638,
+          640
+        ],
+        "0.5.23": [
+          639,
+          641
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "daaae4bb447334fad5be11836abf565d5590cb90606d7e43a6feb74d4d6c63cf",
+        "0.5.23": "daaae4bb447334fad5be11836abf565d5590cb90606d7e43a6feb74d4d6c63cf"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "The response id is meta_info id, the request rid itself: no cmpl- prefix."
+    },
+    {
+      "id": "serving-base-openai",
+      "path": "sglang/srt/entrypoints/openai/serving_base.py",
+      "qualname": "OpenAIServingBase.handle_request",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          86,
+          90
+        ],
+        "0.5.23": [
+          93,
+          97
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "584ad3a7d0304646a74df99f70ea11d2a541164bfb910fc51fdd13d1a6fcbd19",
+        "0.5.23": "584ad3a7d0304646a74df99f70ea11d2a541164bfb910fc51fdd13d1a6fcbd19"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "The Receive OpenAI record is written only with --log-requests at level >= 2, before conversion; at the contract's level 1 it is not written."
+    },
+    {
+      "id": "configure-logger",
+      "path": "sglang/srt/utils/common.py",
+      "qualname": "configure_logger",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          2572,
+          2591
+        ],
+        "0.5.23": [
+          2618,
+          2637
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "de6d0d70ebf9d479cdc60e81fd12ec5b424be63a9a7d2b5149c47e4feec6d19a",
+        "0.5.23": "de6d0d70ebf9d479cdc60e81fd12ec5b424be63a9a7d2b5149c47e4feec6d19a"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "General logs: SGLANG_LOGGING_CONFIG_PATH loads an arbitrary dictConfig (kept empty by the contract); otherwise basicConfig (stderr) with '[%(asctime)s{.msecs}{prefix}] %(message)s', where the prefix is the rank tag (' TP0', ' DP0 TP0', ...). kubectl logs merges these stderr lines into the same CRI stream; the reference collector reads them as 'other' events, never as trial events."
+    },
+    {
+      "id": "observability-fields",
+      "path": "sglang/srt/arg_groups/fields/observability.py",
+      "qualname": "Observability",
+      "use": "contract_target",
+      "span": {
+        "0.5.22": [
+          36,
+          57
+        ],
+        "0.5.23": [
+          36,
+          57
+        ]
+      },
+      "span_sha256": {
+        "0.5.22": "0f46058b5ba792bb06506f1900f91557f7c7e5c9af91f04000c2269a46ef21de",
+        "0.5.23": "0f46058b5ba792bb06506f1900f91557f7c7e5c9af91f04000c2269a46ef21de"
+      },
+      "same_text": true,
+      "regions": [],
+      "meaning_holds": true,
+      "reasoning": "--log-requests (bool), --log-requests-level (choices 0-3, default 2), --log-requests-format (text|json), --log-requests-target. All share the prefix --log-requests; the contract admits exactly --log-requests and --log-requests-level 1 and refuses any other argument with that prefix (including --opt=value spellings and abbreviations)."
+    }
+  ],
+  "line_facts": {
+    "request_log": "Each request at --log-requests-level 1 writes two stdout records, each one physical line: 'Receive: obj=GenerateReqInput(rid=<repr>, ...)' without text and input_ids (tokenizer_manager) and 'Finish: obj=..., out={...}' without text and output_ids. Level 1 keeps the request log small: at level 2 every request also wrote 'Receive OpenAI' and up to 2048 characters of prompt text and token IDs per field, which rotated the container log during one campaign (2026-12-18). Only the Receive record is the trial event. Its trusted fields are the formatter time and the engine-written head; the rest of the message is untrusted request data.",
+    "other_lines": "General engine logs go to stderr as '[<time>{.ms}{ rank tag}] <message>' and uvicorn access lines to stdout as 'INFO:     <client> - \"<request line>\" <status>'. kubectl logs merges both streams into one CRI stream; the reference collector reads bracketed lines as 'other' events and counts unbracketed lines without a trial fragment as ignored lines.",
+    "response_id": "The completion response id equals the body rid (no prefix). The x-request-id and x-override-rid headers are never sent with a trial."
+  },
+  "judgment": "non_affecting",
+  "rows": [
+    {
+      "version": "0.5.22",
+      "images": [
+        "docker.io/lmsysorg/sglang@sha256:5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e",
+        "lmsysorg/sglang@sha256:5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e"
+      ],
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "pin_status": "candidate_pin",
+      "contract_sha256": "9f1af541a47ec8cd373854c4bf8ae1f48c3673e6ae91512f1c3f3697fe41fa6d"
+    },
+    {
+      "version": "0.5.23",
+      "images": [
+        "docker.io/lmsysorg/sglang@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5",
+        "lmsysorg/sglang@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5"
+      ],
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "pin_status": "candidate_pin",
+      "contract_sha256": "2d9a9e031f1c31ef2a4eee4fbd26ddba99a46cf59a0cd4bba2de6ca53c5d872f"
+    }
+  ],
+  "open": [
+    "Candidate pins from tag sources: compare with the installed bytes of the pinned images before treating them as installed pins.",
+    "The pack OBS-09 rule still requires log_trusted_fields [process, level, source]; an SGLang run reaches at most a tagged PASS until a user decision and a pack revision change that literal."
+  ]
+}

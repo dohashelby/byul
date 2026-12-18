@@ -81,6 +81,7 @@ Codex 없이 Claude가 AWS까지 맡는다(사용자 결정 2026-12-01). OIDC �
 - 계정 값은 공개 저장소에 두지 않고 `~/.byul/aws-campaign.env`(0600)에 둔다. 들어가는 값은 인스턴스·보안 그룹·SSH 키·known hosts·클러스터 context SHA·상주 모델 경로·모델 기준 파일·단가·예상 시간·예산이다.
 - 추정 비용은 플랫폼·워크플로와 같은 규칙으로 계산한다. `--estimate`로 보고, 실행할 때 `--confirm-estimate`에 같은 값을 넣어야 시작한다.
 - 결과는 `~/.byul/runs/campaign-<id>/`에 남는다: `milestones.log`, `workload.stdout|stderr`, `export.tar.gz`.
+  - (2026-12-17) 일괄이면 공급 창의 보존 역할 기록(`window/<쪽>/<점검>/<역할>/`의 boot record·receipt·프로브 stdout/stderr·사례 행)도 `window-records.tar.gz`로 받는다(`WINDOW_RECORDS_RECEIVED`, 실패하면 `WINDOW_RECORDS_FETCH_FAILED`). 진단용이며 증거가 아니다. 20MB 이하 JSON·로그만 담고, 역할 사례 사본(`case-work`, SUP-05 모델 사본 등)과 native 자산은 넣지 않는다. 12-17 SGLang 실측(campaign-5cb35855a9ae)에서 SUP-09·11 사례별 결과가 노드 볼륨에만 있어 노드를 다시 켜야 했기 때문이다.
 
 ### 원격 실행 분리와 남은 소유 namespace 정리 (2026-12-03)
 

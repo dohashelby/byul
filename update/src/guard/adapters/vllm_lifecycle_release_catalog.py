@@ -148,7 +148,13 @@ if len(STREAMS) != len(ROWS) or set(STREAMS) & (set(ROWS) | set(CAMPAIGNS)):
     raise ValueError('LIFECYCLE_RELEASE_CATALOG_INVALID')
 STREAM_PROFILES = frozenset(STREAMS)
 COMPOSITE_PROFILES = CAMPAIGN_PROFILES | STREAM_PROFILES
-_MEMBERS = {'campaign': ('initialization', 'profiler', 'termination'), 'stream': ('stream',)}
+# Campaign members in the /38 configure order; the REQ-12 output delivery member (2026-12-07) is last,
+# as in /37·/38. Its wrapped output_processor functions were reviewed on each release's installed bytes
+# (assets/vllm_output_delivery_review.json versions.<version>).
+_MEMBERS = {'campaign': ('initialization', 'profiler', 'termination', 'output'), 'stream': ('stream',)}
+# Members whose adapter adds no source pin (SOURCE_ADDITIONS == {}): no catalog rows. The output member
+# wraps vllm.v1.engine.output_processor, which the release row itself pins.
+_ROWLESS_MEMBERS = frozenset({'output'})
 
 
 def is_stream(profile):
@@ -189,18 +195,25 @@ def composite_members(profile):
 
 
 def member_rows(profile, member):
+    if member in _ROWLESS_MEMBERS:
+        composite_release(profile)  # The profile must still be a catalog composite.
+        return {}
     return dict(sorted(row(composite_release(profile))[member + '_rows'].items()))
 
 
 def member_modules():
     """Adapter module installed for each composite member file (bytes unchanged)."""
     from . import vllm_initialization_sensor, vllm_profiler_sensor, vllm_stream_buffer_sensor, vllm_termination_sensor
+    from . import vllm_output_delivery_sensor
     return {'initialization': vllm_initialization_sensor, 'profiler': vllm_profiler_sensor,
-            'termination': vllm_termination_sensor, 'stream': vllm_stream_buffer_sensor}
+            'termination': vllm_termination_sensor, 'stream': vllm_stream_buffer_sensor,
+            'output': vllm_output_delivery_sensor}
 
 
+# The output member is the exact /37·/38 file (OUTPUT_DELIVERY_SHA256), installed unchanged.
 _MEMBER_SHA256 = {'initialization': campaign31.INITIALIZATION14_SHA256, 'profiler': campaign31.PROFILER15_SHA256,
-                  'termination': campaign31.TERMINATION23_SHA256, 'stream': release_observation.STREAM_SHA256}
+                  'termination': campaign31.TERMINATION23_SHA256, 'stream': release_observation.STREAM_SHA256,
+                  'output': campaign31.OUTPUT_DELIVERY_SHA256}
 
 
 def campaign_files(profile):

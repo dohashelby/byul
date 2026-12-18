@@ -15,6 +15,7 @@ from .http_common import Ctx, HttpCheckExecutor
 from .kubernetes_lifecycle_capture import KubernetesLifecycleReader
 from .lifecycle_session import capture_session
 from . import declared_record_absence, sensor_overlay_target
+from guard.adapters.sglang_lifecycle_release_rows import SGLANG_PROFILES as _SGLANG_PROFILES, CAMPAIGN_PROFILE as _SGLANG_CAMPAIGN
 
 PROFILE="kubernetes-request-termination-observation-v1"
 POLICY_TYPES={"termination_environment_sha256":"str","termination_target_sha256":"str",
@@ -152,6 +153,48 @@ def normalize_policy(values):
     except (KeyError,TypeError,ValueError):raise ValueError("TERMINATION_POLICY_INVALID") from None
 
 
+# The request-path module of the SGLang stock overlay: a verified MODULE row shows the observer installed.
+_SGLANG_ASSIGNMENT_MODULE = "sglang.srt.managers.tokenizer_manager"
+
+
+def _sglang_module_verified(packet, module):
+    for item in (packet or {}).get("recordings") or []:
+        for row in ((item.get("capture") or {}).get("records") or []) if type(item) is dict else []:
+            payload = row.get("payload") if type(row) is dict else None
+            if row.get("event") == "MODULE" and type(payload) is dict and payload.get("module") == module and payload.get("verified") is True:
+                return True
+    return False
+
+
+def _sglang_shared_projection(packet, request_sha, policy_values, summary):
+    """LIF-10 on the SGLang stock overlay (/2, 2026-12-18): the live checkpoint projection of its rolling session.
+
+    Same reading as the vLLM shared branch: the projection closes the request's recordings by checkpoint
+    coverage, and a session without a unique request binding is judged by the session coverage alone,
+    only when the request-path observer is shown installed; otherwise the missing binding stays an
+    execution failure (ABORTED). A required scope SGLang has no point for stays unverified.
+    """
+    from guard.adapters.sglang_request_termination import project_checkpoint as project_sglang
+    raw = project_sglang(packet, request_sha, policy_values["termination_max_delay_ms"],
+                         policy_values["termination_required_scopes"], profile=_SGLANG_CAMPAIGN)
+    rows = raw["scope_status"]
+    complete = raw["native_termination_verified"] and not raw.get("scopes_not_in_engine")
+    projected = {**raw, "whole_scope_complete": complete, "deadline_conflict_candidates": [], "activation_steps": rows,
+                 "activation_violations": [], "activation_missing": [r["scope"] for r in rows if not r["termination_verified"]],
+                 "activation_scope_complete": complete}
+    if packet is not None and raw.get("binding_observed") is False and "SGLANG_UNIQUE_DISCONNECT_BINDING_UNAVAILABLE" in raw["diagnostic_codes"]:
+        from . import shared_session
+        installed = _sglang_module_verified(packet, _SGLANG_ASSIGNMENT_MODULE)
+        projected["request_path_module_verified"] = installed
+        if not installed:
+            summary["diagnostic_codes"].append("TERMINATION_ASSIGNMENT_MODULE_UNVERIFIED")
+        projected["checkpoint_coverage_verified"] = bool(installed and shared_session.covered(packet))
+        projected["checkpoint_coverage_basis"] = "session_checkpoint_without_request_binding"
+    if projected.get("checkpoint_coverage_verified") is not True:
+        summary["diagnostic_codes"].append("TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED")
+    return projected
+
+
 from .lifecycle_common_input_consumption import LifecycleCommonInputConsumer
 
 
@@ -160,7 +203,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
     requires_roles=False;requires_route_scope=False;functional_via="engine"
     check_id="LIF-10";collection_profile=PROFILE;policy_prefix="termination"
     policy_normalizer=staticmethod(normalize_policy);transport_profile=TERMINATION_PROFILE
-    supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/37","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"})|_RELEASE_ROW_PROFILES|_RELEASE_CAMPAIGN_PROFILES
+    supported_native_profiles=frozenset({"vllm-native-lifecycle-metadata/8","vllm-native-lifecycle-metadata/37","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/9","vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/25","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1",_SGLANG_CAMPAIGN})|_RELEASE_ROW_PROFILES|_RELEASE_CAMPAIGN_PROFILES
     configuration_keys=frozenset({'target','prepared','retry_scope','kubectl_binary','max_duration_seconds','node_image_verification',SHARED_LIFECYCLE_OPTION})
     # `prepared` names the side's own lifecycle-prepared folder (run identity, 14th run LIF-10
     # NOT_COMPARABLE). Only its declaration is a condition: the path held nothing else, and the
@@ -314,7 +357,10 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             start,end=self.policy_normalizer(policy_values)
             if not start<=utcnow()<=end:raise ValueError
         except (KeyError,ValueError,TypeError,OSError,RuntimeError):raise ValueError("TERMINATION_CONFIGURATION_INVALID") from None
-        selected_transport=SGLANG_TERMINATION_PROFILE if prepared["profile"]=="sglang-native-lifecycle-metadata/1"else self.transport_profile
+        # The SGLang termination transport serves LIF-10 (/1 and the /2 overlay); REQ-12 and LIF-12 on the /2 overlay
+        # keep their own engine-neutral request-attempt transport (2026-12-18).
+        selected_transport=(SGLANG_TERMINATION_PROFILE if prepared["profile"]=="sglang-native-lifecycle-metadata/1"
+            or prepared["profile"]==_SGLANG_CAMPAIGN and self.transport_profile==TERMINATION_PROFILE else self.transport_profile)
         transport=KubernetesHTTP(target,env,duration=self.cfg.get("max_duration_seconds",120),runner=self.runner,
             binary=self.cfg.get("kubectl_binary","kubectl"),profile=selected_transport)
         ctx=Ctx(check=check,env=env,adapter=adapter,target=target,policy_values=policy_values,timeout=10,
@@ -335,7 +381,7 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
             "kubernetes":{"context":ctx.cprobe.binding["context"],"engine":ctx.cprobe.binding["engine"]}}
         reader=None;packet=None;replies={};token=uuid.uuid4().hex
         request_sha=None;request_hmac=None;sealed=False;seal_attempted=False
-        modern=ctx._termination_prepared["profile"] in {"vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/28","sglang-native-lifecycle-metadata/1"} or ctx._termination_prepared["profile"] in _RELEASE_CAMPAIGN_PROFILES
+        modern=ctx._termination_prepared["profile"] in {"vllm-native-lifecycle-metadata/23","vllm-native-lifecycle-metadata/38","vllm-native-lifecycle-metadata/28",*_SGLANG_PROFILES} or ctx._termination_prepared["profile"] in _RELEASE_CAMPAIGN_PROFILES
         overlay=None
         try:
             # A stock target reads its sensor records only under its exact declared overlay (2026-12-03 D1).
@@ -417,7 +463,8 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                 try:
                     engine=reader.binding["engine"]
                     packet=capture_session(reader,native_target,container=engine["container"],image=engine["image"],
-                        prepared=ctx._termination_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared)
+                        prepared=ctx._termination_prepared,owner_identity=reader.owner_identity,read_file=reader.read_file,image_check=reader.image_check,checkpoint=shared,
+                        rolling=shared and ctx._termination_prepared["profile"]==_SGLANG_CAMPAIGN)
                 except Exception:summary["diagnostic_codes"].append("TERMINATION_NATIVE_CAPTURE_UNAVAILABLE")
                 sensor_overlay_target.recheck(overlay,ctx.target,ctx.cprobe,summary)
                 native_transport=final_report(reader.report,summary["diagnostic_codes"],READER_REPORT_UNAVAILABLE,
@@ -456,6 +503,8 @@ class KubernetesRequestTerminationExecutor(LifecycleCommonInputConsumer, HttpChe
                 projected["checkpoint_coverage_verified"]=bool(installed and shared_session.covered(packet))
                 projected["checkpoint_coverage_basis"]="session_checkpoint_without_request_binding"
             if projected.get("checkpoint_coverage_verified") is not True:summary["diagnostic_codes"].append("TERMINATION_CHECKPOINT_COVERAGE_UNVERIFIED")
+        elif shared and ctx._termination_prepared["profile"]==_SGLANG_CAMPAIGN:
+            projected=_sglang_shared_projection(packet,request_sha,ctx.policy_values,summary)
         elif shared:
             # Legacy rows (/37 carries /25): same projection, closed by the generic checkpoint coverage.
             from . import shared_session

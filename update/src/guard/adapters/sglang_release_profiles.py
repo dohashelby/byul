@@ -39,7 +39,46 @@ def stock_campaign(version):
             or type(admission.get("executors")) is not list or type(admission.get("engine_records")) is not dict
             or not set(admission["engine_records"]) <= set(admission["executors"])):
         raise ValueError("STOCK_CAMPAIGN_ADMISSION_INVALID")
+    overlays = [admission.get(key) for key in ("lifecycle_overlay", "callback_overlay")]
+    for overlay in overlays:
+        if overlay is None:
+            continue
+        declared = {cid for row in admission["engine_records"].values() for cid in (row or {}).get("checks", [])}
+        if (type(overlay) is not dict or set(overlay) != {"profile", "checks"} or type(overlay["profile"]) is not str
+                or type(overlay["checks"]) is not list or not overlay["checks"]
+                or any(type(cid) is not str or len(cid) != 6 for cid in overlay["checks"])
+                or len(set(overlay["checks"])) != len(overlay["checks"]) or declared & set(overlay["checks"])):
+            raise ValueError("STOCK_CAMPAIGN_ADMISSION_INVALID")
+    lifecycle, callback = overlays
+    # The callback part writes its rows under the lifecycle part's data mount: it never comes alone, and the
+    # two overlays read different checks.
+    if callback is not None and (lifecycle is None or set(lifecycle["checks"]) & set(callback["checks"])):
+        raise ValueError("STOCK_CAMPAIGN_ADMISSION_INVALID")
     return admission
+
+
+def lifecycle_overlay(version):
+    """The release's stock lifecycle overlay (2026-12-18): {profile, checks} or None.
+
+    The front step attaches this lifecycle profile through the sensor chain only (no launch change)
+    and gives its prepared manifest to the named checks; their engine records are read, not declared
+    absent. A row without it attaches nothing (the 2026-12-13 stock path).
+    """
+    admission = stock_campaign(version)
+    overlay = (admission or {}).get("lifecycle_overlay")
+    return deepcopy(overlay) if overlay is not None else None
+
+
+def callback_overlay(version):
+    """The release's stock engine-callback overlay (2026-12-18, step 3): {profile, checks} or None.
+
+    The front step attaches this callback profile as the sensor chain's `engine_callbacks` part beside the
+    lifecycle overlay (no launch change) and gives its prepared session and case manifests to the named checks
+    (REQ-17, REQ-18); their engine callback records are read, not declared absent.
+    """
+    admission = stock_campaign(version)
+    overlay = (admission or {}).get("callback_overlay")
+    return deepcopy(overlay) if overlay is not None else None
 
 
 def http_profile(version, image):

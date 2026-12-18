@@ -161,3 +161,95 @@ def test_changed_bundle_assets_are_refused_before_any_child(tmp_path):
     with pytest.raises(ValueError, match="^MODEL_CODE_FIXTURE_MISMATCH$"):
         probe.observe("challenge", tmp_path / "work", tools=tools, runner=runner)
     assert runner.calls == []
+
+
+# ---------------------------------------------------------------------------
+# The engine is the bundle's selection over profile data (2026-12-17 user decision "별도 Pod로 열어",
+# SGLang 0.5.22·0.5.23 SUP-11): the SUP-11 row names the entries, the SUP-09 row the children's loaders.
+
+HERE = Path(probe.__file__).resolve().parent
+SGLANG_ENTRIES = ("autoconfig", "sglang-config")
+
+
+def _matrix():
+    """The SUP-09 module the probe runs (imported here, so `matrix_module` returns this same object)."""
+    import supply_model_code_probe as matrix
+    assert probe.matrix_module() is matrix
+    return matrix
+
+
+def _bundle(folder, engine, edit=None):
+    folder.mkdir(parents=True)
+    document = json.loads((HERE / "supply_engine_profiles.json").read_bytes())
+    if edit is not None:
+        edit(document)
+    (folder / "supply_engine_profiles.json").write_text(json.dumps(document))
+    (folder / "supply-engine.json").write_text(json.dumps({"schema": "byul-supply-engine/1", "engine": engine}))
+    return folder
+
+
+def _sglang_tools(folder):
+    folder.mkdir()
+    for name, raw in supply_lab.model_code_assets("sglang").items():
+        (folder / name).write_bytes(raw)
+    return folder
+
+
+def test_sglang_rows_compare_the_sglang_entry_across_modes(tmp_path, monkeypatch):
+    matrix = _matrix()
+    monkeypatch.setattr(matrix, "installed_source", lambda spec: ("0.5.23", Path("/EXAMPLE/config.py"), "d" * 64))
+    runner = _runner(importing_denied=("sglang-config-False-O",))
+    result = probe.observe("challenge", tmp_path / "work", tools=_sglang_tools(tmp_path / "tools"), runner=runner,
+                           here=_bundle(tmp_path / "bundle", "sglang"))
+    assert sorted(mode for _, mode in runner.calls) == sorted(["normal", "O", "OO"] * 4)
+    assert {row["entry"] for row in result["rows"]} == set(SGLANG_ENTRIES)
+    assert result["evidence"]["engine"] == "sglang" and "SGLang get_config" in result["evidence"]["scope"]
+    assert result["evidence"]["modes"]["O"]["sglang-config-False"]["import_marker"] is True
+    assert result["evidence"]["entry_sources"]["sglang-config"]["version"] == "0.5.23"
+    violations, missing = evaluate_record("SUP-11", _packet("challenge", result), {},
+                                          model_code_entries=SGLANG_ENTRIES)
+    assert violations == [{"reason": "forbidden_code_imported", "case": "sglang-config-False-O"}] and missing == []
+    clean = probe.observe("normal", tmp_path / "normal", tools=_sglang_tools(tmp_path / "tools-n"), runner=_runner(),
+                          here=tmp_path / "bundle")
+    assert evaluate_record("SUP-11", _packet("normal", clean), {}, model_code_entries=SGLANG_ENTRIES) == ([], [])
+    assert "gap_code" not in clean["evidence"]
+
+
+@pytest.mark.parametrize("cause,code", [("installed_source_unreviewed", "SUP11_SGLANG_INSTALLED_SOURCE_UNREVIEWED"),
+                                        ("installed_package_unlocated", "SUP11_SGLANG_INSTALLED_PACKAGE_UNLOCATED")])
+def test_an_unpinned_sglang_entry_runs_no_child_and_names_the_sup11_gap(tmp_path, monkeypatch, cause, code):
+    matrix = _matrix()
+
+    def refuse(spec):
+        raise ValueError(cause)
+    monkeypatch.setattr(matrix, "installed_source", refuse)
+    runner = _runner()
+    result = probe.observe("challenge", tmp_path / "work", tools=_sglang_tools(tmp_path / "tools"), runner=runner,
+                           here=_bundle(tmp_path / "bundle", "sglang"))
+    assert runner.calls == [] and result["rows"] == [] and result["evidence"]["missing"] == [cause]
+    assert result["evidence"]["gap_code"] == code == producer.gap_code(result)
+    assert producer.packet_for({"check_id": "SUP-11", "role": "challenge", "environment_ref": {},
+                                "target_sha256": "3" * 64}, result, "a" * 64) is None
+
+
+def test_no_sglang_child_row_names_the_sup11_matrix_gap(tmp_path, monkeypatch):
+    matrix = _matrix()
+    monkeypatch.setattr(matrix, "installed_source", lambda spec: ("0.5.22", Path("/EXAMPLE/config.py"), "d" * 64))
+    every = [case["case_id"] for case in dynamic_code_cpu.fixtures(SGLANG_ENTRIES)]
+    result = probe.observe("challenge", tmp_path / "work", tools=_sglang_tools(tmp_path / "tools"),
+                           runner=_runner(no_row=every), here=_bundle(tmp_path / "bundle", "sglang"))
+    assert result["rows"] == [] and result["evidence"]["gap_code"] == "SUP11_SGLANG_MATRIX_UNOBSERVED"
+
+
+def test_the_sup11_row_must_run_the_sup09_matrix_with_the_same_entries(tmp_path):
+    def other_matrix(document):
+        document["engines"]["sglang"]["SUP-11"]["matrix"] = "SUP-11"
+
+    def other_entries(document):
+        document["engines"]["sglang"]["SUP-11"]["entries"] = ["autoconfig", "vllm-config"]
+    for name, edit in (("matrix", other_matrix), ("entries", other_entries)):
+        runner = _runner()
+        with pytest.raises(ValueError, match="^MODEL_CODE_ENGINE_PROFILE_INVALID$"):
+            probe.observe("challenge", tmp_path / name / "work", tools=tmp_path / "unused", runner=runner,
+                          here=_bundle(tmp_path / name / "bundle", "sglang", edit))
+        assert runner.calls == []

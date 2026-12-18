@@ -289,3 +289,47 @@ def test_import_explicit_gateway_group_keeps_individual_roles_and_budget(auth_fi
         body = update(current)
         body["groups"].append({"group_id": "new", "roles": []})
         assert client.put(URL, headers=headers, json=body).status_code == 422
+
+
+def test_department_metadata_survives_reload_without_grant_changes(auth_file, tmp_path):
+    from byul_platform.routes.runtime_access import department_names
+    from fastapi import HTTPException
+
+    options = dict(runtime_auth_file=auth_file, runtime_departments={"sales": "기본 부서"})
+    with make(tmp_path, **options) as client:
+        headers, _ = session_headers(client, "admin")
+        body = update(snapshot(client))
+        body["groups"] = [dict(group_id="sales", roles=["inference"], department="영업부")]
+        body["users"] = [dict(group_id="sales", principal_id="u", token=KEY)]
+        for name in ("", " ", "부서 미확인", "영업\n부", "x"*81):
+            bad = body | {"groups": [body["groups"][0] | {"department": name}]}
+            assert client.put(URL, headers=headers, json=bad).status_code == 422
+        assert client.put(URL, headers=headers, json=body).status_code == 200
+        doc = json.loads(auth_file.read_bytes())
+        assert "department" not in str(doc)
+        assert doc["principals"][1]["roles"] == ["inference"]
+
+    with make(tmp_path, **options) as client:
+        headers, _ = session_headers(client, "admin")
+        settings = client.app.state.byul.settings
+        assert department_names(settings) == {"sales": "영업부"}
+        before = snapshot(client)
+        assert before["groups"][0]["department"] == "영업부"
+        assert before["department_defaults"] == options["runtime_departments"]
+        edit = update(before)
+        edit["groups"][0]["department"] = "국내영업부"
+        assert client.post(URL + "/preview", headers=headers, json=edit).status_code == 200
+        assert department_names(settings)["sales"] == "영업부"
+        assert client.put(URL, headers=headers, json=edit).status_code == 200
+        assert department_names(settings)["sales"] == "국내영업부"
+        assert client.put(URL, headers=headers, json=edit).status_code == 409
+        clear = update(snapshot(client))
+        clear["groups"][0]["department"] = None
+        assert client.put(URL, headers=headers, json=clear).status_code == 200
+        assert department_names(settings)["sales"] == "기본 부서"
+        final = json.loads(auth_file.read_bytes())
+        assert doc["principals"] == final["principals"]
+        (auth_file.parent / ".gateway.json.access" / final["auth_ref"]).write_text("{}")
+        with pytest.raises(HTTPException) as error:
+            department_names(settings)
+        assert error.value.status_code == 503

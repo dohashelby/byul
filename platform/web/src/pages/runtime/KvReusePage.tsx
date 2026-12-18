@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "../../api/auth";
 import { getJson } from "../../api/client";
@@ -105,19 +105,40 @@ function Results({ data }: { data: WindowData }) {
 function WindowView({ user }: { user: string }) {
   const [params, patch] = useParams();
   const minutes = params.get("minutes") === "60" ? 60 : 30;
+  const [department, selectDepartment] = useState<string | null>();
   const query = useQuery({
     queryKey: ["runtime", "kv-reuse", user, minutes],
     queryFn: () => getJson<WindowData>("/api/runtime/kv-reuse?minutes=" + minutes),
     gcTime: 0, retry: false,
   });
+  // undefined selects all departments, null selects only unassigned requests.
+  const options = useMemo(() => {
+    const names = new Set(query.data?.items.map(row => row.department));
+    if (department !== undefined) names.add(department);
+    return Array.from(names).sort((a, b) => (a ?? "").localeCompare(b ?? "", "ko"));
+  }, [query.data, department]);
+  const filtered = useMemo(() => {
+    const data = query.data;
+    if (!data || department === undefined) return data;
+    return { ...data, items: data.items.filter(row => row.department === department) };
+  }, [query.data, department]);
   return <div className={s.body}>
     <div className={s.controls}><h2>시간별 사용 현황</h2>
+      <select aria-label="요청 부서" className="select" value={department === undefined ? "" : JSON.stringify(department)}
+        onChange={e => {
+          const index = e.target.selectedIndex;
+          selectDepartment(index > 0 ? options[index - 1] : undefined);
+          patch({ sel: null, page: null });
+        }}>
+        <option value="">전체 부서</option>
+        {options.map(name => <option key={JSON.stringify(name)} value={JSON.stringify(name)}>{name ?? "부서 미확인"}</option>)}
+      </select>
       <select aria-label="KV 조회 기간" className="select" value={minutes}
         onChange={e => patch({ minutes: e.target.value, sel: null, page: null })}>
         <option value="30">최근 30분</option><option value="60">최근 1시간</option>
       </select>
     </div>
-    <RuntimeQuery q={query}>{data => <Results data={data} />}</RuntimeQuery>
+    <RuntimeQuery q={query}>{data => <Results data={filtered ?? data} />}</RuntimeQuery>
   </div>;
 }
 
@@ -125,6 +146,6 @@ export default function KvReusePage() {
   const auth = useAuth();
   return <div className={ui.surface}>
     {auth.status === "signed_in" && auth.user.role === "evidence_exporter"
-      ? <WindowView user={auth.user.id} /> : <RuntimeStateView kind="forbidden" />}
+      ? <WindowView key={auth.user.id} user={auth.user.id} /> : <RuntimeStateView kind="forbidden" />}
   </div>;
 }

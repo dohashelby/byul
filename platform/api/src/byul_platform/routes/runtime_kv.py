@@ -10,6 +10,7 @@ from pydantic import AwareDatetime, BaseModel, Field, StrictBool, ValidationErro
 from ..auth import is_evidence_exporter
 from ..sources.runtime import LiveRuntimeSource, RuntimeInvalidResponse
 from ..sources.runtime_details import KV_REASONS
+from .runtime_access import department_names
 from ..state import AppState, get_state
 
 router = APIRouter(prefix="/api/runtime", tags=["runtime"])
@@ -114,4 +115,4 @@ def kv_reuse(request: Request, response: Response, state: Annotated[AppState, De
     if not state.settings.evidence_export_configured or client is None:
         raise HTTPException(503, "Gateway 증거 조회 자격이 설정되지 않았습니다.")
     data = client.get("/api/kv-reuse/evidence", {"minutes": minutes})
-    return project(data, int(minutes), state.settings.runtime_departments)
+    return project(data, int(minutes), department_names(state.settings))

@@ -1108,6 +1108,8 @@ export interface components {
             rate_limit?: components["schemas"]["RateLimit"] | null;
             /** Group Id */
             group_id: string;
+            /** Department */
+            department?: string | null;
             shared_rate_limit?: components["schemas"]["RateLimit"] | null;
         };
         /** AccessMember */
@@ -1164,6 +1166,10 @@ export interface components {
             status: "not_configured" | "pending" | "applied" | "failed";
             /** Checked At */
             checked_at: string | null;
+            /** Department Defaults */
+            department_defaults?: {
+                [key: string]: string;
+            };
         };
         /** AccessUpdate */
         AccessUpdate: {

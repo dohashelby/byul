@@ -60,3 +60,25 @@ it("fetches one batch, changes duration, and requests details only on demand",as
   fireEvent.click(await screen.findByRole("button",{name:/aaaaaaaa/}));
   await waitFor(()=>expect(calls.map(c=>c.url)).toEqual(["/api/runtime/kv-reuse?minutes=30","/api/runtime/kv-reuse?minutes=60","/api/runtime/requests/"+first.request_id]));
 });
+
+it("filters all metrics by requesting department while retaining the producer and unknown option", async () => {
+  const calls = mount(complete);
+  await screen.findByText("영업 7블록");
+  const filter = screen.getByLabelText("요청 부서") as HTMLSelectElement;
+  function pick(label: string) {
+    const value = Array.from(filter.options).find(o => o.text === label)!.value;
+    fireEvent.change(filter, {target: {value}});
+  }
+  pick("심사");
+  expect(screen.getByText("영업 7블록")).toBeTruthy();
+  expect(screen.getAllByText("10블록").length).toBeGreaterThan(1);
+  expect(screen.queryByText("3블록")).toBeNull();
+  pick("부서 미확인");
+  expect(screen.getByText("교차 재사용 기록 없음")).toBeTruthy();
+  expect(screen.queryByText("staff-1")).toBeNull();
+  expect(screen.getAllByText("3블록").length).toBeGreaterThan(1);
+  pick("전체 부서");
+  expect(screen.getByText("13블록")).toBeTruthy();
+  expect(screen.getByText("staff-1")).toBeTruthy();
+  expect(calls).toHaveLength(1);
+});

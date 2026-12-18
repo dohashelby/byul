@@ -19,7 +19,7 @@ from typing import Annotated, Literal
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from ..auth import require_roles
 from ..sources.runtime import LiveRuntimeSource, RuntimeNotFound, RuntimeUnauthorized, RuntimeUnavailable
@@ -84,8 +84,16 @@ class AccessValues(Strict):
 
 class AccessGroup(AccessValues):
     group_id: Identifier
+    department: str | None = Field(default=None, min_length=1, max_length=80)
     roles: list[Role] = Field(description="기존 파일에 그룹 기본 역할이 없으면 빈 목록을 유지할 수 있습니다.")
     shared_rate_limit: RateLimit | None = None
+
+    @field_validator("department")
+    @classmethod
+    def valid_department(cls, value):
+        if value is not None and (not value.isprintable() or value.strip() != value or value == "부서 미확인"):
+            raise ValueError("invalid department")
+        return value
 
 
 class AccessUser(AccessValues):
@@ -124,6 +132,7 @@ class AccessSnapshot(Strict):
     users: list[AccessMember]
     status: Literal["not_configured", "pending", "applied", "failed"]
     checked_at: str | None
+    department_defaults: dict[str, str] = Field(default_factory=dict)
 
 
 def admin(request: Request, response: Response):
@@ -199,7 +208,7 @@ def effective(user, groups):
     group = groups.get(user.group_id)
     if user.group_id and not group:
         raise HTTPException(422, "사용자 소속 그룹이 없습니다.")
-    values = group.model_dump(exclude={"group_id", "shared_rate_limit"}, exclude_none=True) if group else {}
+    values = group.model_dump(include=set(AccessValues.model_fields), exclude_none=True) if group else {}
     individual = user.model_dump(include=set(AccessValues.model_fields), exclude_none=True)
     for field in ("allowed_models", "allowed_tools"):
         if field in values and field in individual and not set(individual[field]) <= set(values[field]):
@@ -307,6 +316,34 @@ def read_metadata(directory, document, raw):
     return metadata["data"]
 
 
+def department_names(settings) -> dict[str, str]:
+    """Resolve labels once per query from the same atomic revision used by access management."""
+    names = settings.runtime_departments.copy()
+    path = settings.runtime_auth_file
+    if not path:
+        return names
+    try:
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError
+        raw = path.read_bytes()
+        document = json.loads(raw)
+        if not (document.get("auth_ref") or "").startswith("byul-access-"):
+            return names
+        directory = path.with_name("." + path.name + ".access")
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+            raise ValueError
+        data = read_metadata(directory, document, raw)
+        for row in data["groups"]:
+            group = AccessGroup.model_validate(row)
+            if group.department:
+                names[group.group_id] = group.department
+        return names
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        raise HTTPException(503, "부서 설정의 권한 및 무결성을 확인하세요.") from None
+
+
 def reference(data, nonce):
     return "byul-access-" + digest(encode([nonce, data]))
 
@@ -381,6 +418,8 @@ def access(state, update, audit, *, preview=False):
         ref = document.get("auth_ref")
         status, checked_at = observe(state, ref if ref and ref.startswith("byul-access-") else None)
         return AccessSnapshot(revision=digest(raw), groups=list(groups.values()), users=members,
+                              department_defaults={k: v for k, v in state.settings.runtime_departments.items()
+                                                   if k in groups},
                               status=status, checked_at=checked_at)
     except (OSError, ValueError, KeyError, TypeError, RecursionError):
         raise HTTPException(503, "인증 파일과 그룹 설정의 권한 및 무결성을 확인하세요.") from None

@@ -31,3 +31,5 @@
   .summary {grid-template-columns:1fr 1fr;row-gap:12px}
   .charts {grid-template-columns:minmax(0,1fr)}
 }
+.controls h2 {margin-right:auto}
+.controls select {max-width:min(100%, 18rem)}

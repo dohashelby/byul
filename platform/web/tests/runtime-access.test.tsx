@@ -160,3 +160,15 @@ it("기존 파일의 그룹 합산 한도를 편집해도 개인 역할을 그�
   form.set("id", "new");
   expect(() => change(imported, form, true, false)).toThrow("그룹 역할");
 });
+
+it("saves the department label only on the selected group", async () => {
+  const fetch = show();
+  await screen.findByText("alice");
+  click("그룹 1");
+  fill("부서명", "  고객상담부  ");
+  click("저장");
+  await screen.findByText("저장 완료 · 반영 중");
+  const body = JSON.parse(String(fetch.mock.calls[1][1].body));
+  expect(body.groups[0]).toMatchObject({ ...group, department: "고객상담부" });
+  expect(body.users[0]).not.toHaveProperty("department");
+});

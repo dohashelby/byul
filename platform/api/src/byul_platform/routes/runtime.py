@@ -23,6 +23,7 @@ from ..sources.runtime import RuntimeNotFound, RuntimeUnauthorized, RuntimeWindo
 from ..tetragon_models import TetragonSnapshot, TetragonStatusResponse
 from ..gpu_models import GpuSnapshot, GpuStatusResponse
 from pydantic import ValidationError
+from .runtime_access import department_names
 from ..state import AppState, get_state, invalid_one, partition
 from .evidence import evidence_for_refs
 from ..viewer_projection import (
@@ -122,6 +123,7 @@ def requests(request: Request, response: Response, state: AppState = Depends(get
     gateway = [c for c in batch.candidates if not isinstance(c, dict) or c.get("source") in ("gateway", None)]
     valid, invalid = partition(state.contracts, "runtime-event", gateway)
     rows = []
+    names = department_names(state.settings) if private else {}
     for event in _sorted_events(valid):
         if event["source"] != "gateway":
             continue
@@ -129,7 +131,7 @@ def requests(request: Request, response: Response, state: AppState = Depends(get
         if private:
             auth = event["native"]["record"].get("auth") or {}
             row["principal_id"] = auth.get("principal_id")
-            row["department"] = state.settings.runtime_departments.get(auth.get("group_id"))
+            row["department"] = names.get(auth.get("group_id"))
         rows.append(row)
     if not is_evidence_exporter(request):
         rows = [{**row, "observation_session_id": None} for row in rows]

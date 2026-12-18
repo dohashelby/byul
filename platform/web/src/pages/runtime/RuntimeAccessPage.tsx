@@ -46,6 +46,16 @@ function Effective({ user, applied, group }: { user: User; applied: boolean; gro
   </section>;
 }
 
+function defaultDepartment(data: Access, id: string) {
+  const defaults = data.department_defaults;
+  return defaults && Object.prototype.hasOwnProperty.call(defaults, id) ? defaults[id] : undefined;
+}
+
+function groupLabel(group: Group, data: Access) {
+  const name = group.department ?? defaultDepartment(data, group.group_id);
+  return name ? group.group_id + " · " + name : group.group_id;
+}
+
 type Impact = components["schemas"]["AccessPreview"] & { deletion: boolean };
 function Editor({ row, group, data, applied, save, dirty, preview }: {
   preview?: Impact;
@@ -67,10 +77,15 @@ function Editor({ row, group, data, applied, save, dirty, preview }: {
     <div className={s.fields}>
       <label>{title} ID<input className="input" name="id" defaultValue={id} required readOnly={!!row}
         pattern="[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}" title="영문 또는 숫자로 시작하는 128자 이내 ID" /></label>
+      {group && <label>부서명<input className="input" name="department" maxLength={80}
+        defaultValue={row && "department" in row ? row.department ?? "" : ""}
+        placeholder={defaultDepartment(data, id) || "부서 미확인"} /></label>}
       {!group && <label>소속 그룹<select className="select" name="group_id" defaultValue={user?.group_id ?? ""}>
-        <option value="">소속 없음</option>{data.groups.map(g => <option key={g.group_id}>{g.group_id}</option>)}
+        <option value="">소속 없음</option>{data.groups.map(g => <option key={g.group_id} value={g.group_id}>{groupLabel(g, data)}</option>)}
       </select></label>}
     </div>
+    {group && <p className="small muted">요청 목록과 KV 캐시 격리 화면의 과거 기록에도 현재 부서명이 표시됩니다.
+      비우면 서버 기본값을 사용하며, 기본값이 없으면 부서 미확인으로 표시됩니다.</p>}
     {group && row && <p>구성원 {members.length}명 · {members.map(u => u.principal_id).join(", ") || "없음"}</p>}
     <p className="small muted">{group ? "개인 설정이 없으면 그룹 기본값을 사용합니다." :
       "빈 항목은 그룹 설정을 따릅니다. 그룹 한도를 쓰려면 요청·토큰 한도 다섯 항목을 모두 비우세요."}
@@ -209,8 +224,8 @@ function AccessPanel({ admin }: { admin: string }) {
             <button className="btn" aria-pressed={group} onClick={() => choose(true)}>그룹 {data.groups.length}</button>
           </div>
           <button className="btn" onClick={() => choose(group, "")}>{group ? "그룹" : "사용자"} 추가</button>
-          <div className={s.members}>{ids.map(i =>
-            <button className="btn" key={i} aria-pressed={id === i} onClick={() => choose(group, i)}>{i}</button>)}</div>
+          <div className={s.members}>{ids.map((i, index) =>
+            <button className="btn" key={i} aria-pressed={id === i} onClick={() => choose(group, i)}>{group ? groupLabel(data.groups[index], data) : i}</button>)}</div>
         </aside>
         <div className="stack">
           <Editor key={version} row={row} data={data} group={group} preview={preview} save={save} dirty={() => { setPreview(undefined); setSaved(false); setDirty(true); }} applied={applied} />

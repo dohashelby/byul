@@ -168,6 +168,41 @@ class QueryHttpTests(unittest.TestCase):
         self.addCleanup(gateway.stop)
         return gateway
 
+    def test_kv_window_requires_export_role_and_fixed_bounds(self):
+        path = "/api/kv-reuse/evidence"
+        self.assertEqual(self.get(path + "?minutes=30")[0], 403)
+        with self.assertRaises(HTTPError) as refused:
+            urlopen(self.url(path + "?minutes=30"), timeout=2)
+        self.assertEqual(refused.exception.code, 401)
+        for query in ("", "?minutes=0", "?minutes=30&minutes=60", "?minutes=60&raw=1"):
+            self.assertEqual(self.get(path + query, export=True)[0], 400)
+        for minutes in (30, 60):
+            status, headers, raw = self.get(f"{path}?minutes={minutes}", export=True)
+            self.assertEqual(status, 200)
+            self.assertEqual(headers["Cache-Control"], "no-store")
+            self.assertEqual(json.loads(raw)["items"], [])
+
+    def test_authenticated_identity_list_is_export_only(self):
+        rid = self.post(64)
+        path = "/api/request-list/evidence"
+        with self.assertRaises(HTTPError) as refused:
+            urlopen(self.url(path), timeout=2)
+        self.assertEqual(refused.exception.code, 401)
+        self.assertEqual(self.get(path + "?x")[0], 403)
+        self.assertEqual(self.get(path + "?x", export=True)[0], 400)
+        status, headers, raw = self.get(path, export=True)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers["Cache-Control"], "no-store")
+        public = json.loads(self.get("/api/requests?dashboard=1")[2])["requests"][0]
+        self.assertNotIn("principal_id", public)
+        self.assertNotIn("group_id", public)
+        item = json.loads(raw)["requests"][0]
+        self.assertEqual(item["request_id"], rid)
+        self.assertTrue(item.pop("principal_id"))
+        self.assertIn("group_id", item)
+        item.pop("group_id")
+        self.assertEqual(item, public)
+
     def test_asset_history_needs_export_role(self):
         self.gateway._approval_history = [{"manifest": "private-marker"}]
         for path in ["/api/collectors", "/api/status", "/api/summary", "/api/revalidation"]:

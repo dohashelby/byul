@@ -63,6 +63,8 @@ class RequestRow(BaseModel):
     지연시간·토큰 수·비용은 runtime이 기록하지 않으므로 필드가 없다.
     """
 
+    principal_id: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    department: str | None = Field(default=None, exclude_if=lambda value: value is None)
     event_id: str
     request_id: str
     recorded_at: str | None

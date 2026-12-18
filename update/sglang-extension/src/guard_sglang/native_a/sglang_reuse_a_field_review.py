@@ -12,7 +12,7 @@ from guard.models import canonical_json, sha256_hex
 from guard.runtime.bounded import strict_json
 from .sglang_reuse_a_send_wait import _hash
 
-GATEWAY_CATALOG_SHA256 = 'd963ee0359ebf127eb4187b3de89c2ffe057108195d46cabc5cf0abd78f4b8a8'
+GATEWAY_CATALOG_SHA256 = 'aff4e08c625dfc0420926f5fd2435d7265b648dcab30b41d7904a771a4c340db'
 
 
 def gateway_source_candidates(*,gateway_image=None,version=None):

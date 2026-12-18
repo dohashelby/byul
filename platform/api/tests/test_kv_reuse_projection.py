@@ -75,7 +75,9 @@ def test_real_gateway_platform_link_shows_only_same_request_auth_and_kv_counts(t
                                        "recorded_at": now.isoformat()})
         gateway._records.store.append({**common, "request_id": rid, "phase": "final",
             "recorded_at": (now + timedelta(seconds=2)).isoformat(), "delivery": delivery,
-            "decision": {"result": "ALLOWED"}, "auth": {"state": "authenticated", "principal_id": principal}})
+            "request": {"cache_isolation": {"applied": False}},
+            "decision": {"result": "ALLOWED"}, "auth": {"state": "authenticated", "principal_id": principal,
+                                                       "group_id": "alpha" if principal == "member-a" else "beta"}})
     (audit / "events.jsonl").write_text(json.dumps({
         "schema_version": "engine-audit-kv/1.0", "record_kind": "kv_prefix_reuse", "request_id": RID,
         "pod_uid": "fixture-pod", "wall": (now + timedelta(seconds=1)).isoformat(),
@@ -85,17 +87,36 @@ def test_real_gateway_platform_link_shows_only_same_request_auth_and_kv_counts(t
     gateway.start()
     try:
         base = f"http://127.0.0.1:{gateway.address[1]}"
-        app = create_app(Settings(runtime_base_url=base, runtime_viewer_token=key("viewer"),
+        app = create_app(Settings(runtime_base_url=base, runtime_departments={"alpha": "영업부", "beta": "심사부"}, runtime_viewer_token=key("viewer"),
                                   runtime_evidence_export_token=key("exporter"), login_enabled=True,
                                   accounts_file=tmp_path / "accounts.json", platform_data_dir=tmp_path / "platform"))
         with TestClient(app) as client:
             accounts = app.state.auth.accounts
             path = f"/api/runtime/requests/{RID}"
             login(client, "browser-viewer", accounts.create("browser-viewer", "viewer"))
+            assert client.get("/api/runtime/kv-reuse").status_code == 403
+            public = client.get("/api/runtime/requests?identities=true")
+            assert public.status_code == 200 and "member-a" not in public.text
             viewer = client.get(path)
             assert viewer.status_code == 200 and viewer.json()["detail"]["auth"]["principal_id"] is None
             assert "kv_prefix_reuse" not in viewer.text and client.get(path + "/evidence").status_code == 403
             login(client, "browser-exporter", accounts.create("browser-exporter", "evidence_exporter"))
+            assert "member-a" not in client.get("/api/runtime/requests").text
+            private = client.get("/api/runtime/requests?identities=true")
+            assert private.status_code == 200, private.text
+            assert private.headers["cache-control"] == "no-store"
+            identity = next(r for r in private.json()["items"] if r["request_id"] == RID)
+            assert identity["principal_id"] == "member-a" and identity["department"] == "영업부"
+            window = client.get("/api/runtime/kv-reuse?minutes=30")
+            assert window.status_code == 200, window.text
+            assert window.headers["cache-control"] == "no-store"
+            data = window.json()
+            assert data["incomplete"] and not data["truncated"]
+            obs = next(item for item in data["items"] if item["request_id"] == RID)
+            assert obs["department"] == "영업부" and obs["principal_id"] == "member-a"
+            assert obs["producers"] == [{"department": "심사부", "blocks": 1}]
+            assert obs["source_unknown_blocks"] == 1 and obs["cache_isolation_applied"] is False
+            assert not any(secret in window.text for secret in ("block_hmac","group_id","source_request_id"))
             exported = client.get(path)
             detail = exported.json()["detail"]
             assert exported.status_code == 200 and detail["request_id"] == RID

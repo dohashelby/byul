@@ -201,7 +201,7 @@ function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canEx
             ["최대 출력 토큰", d.request.max_tokens], ["응답 개수", d.request.n],
             ["캐시 분리", d.request.cache_isolation.applied === true ? "적용" : d.request.cache_isolation.applied === false ? "미적용" : "모름"],
             ["추가 필드", d.request.extra_fields.length ? d.request.extra_fields.map((x) => `${x.name}(${label(EXTRA_FIELD_MODE, x.mode)})`).join(", ") : null],
-            ["요청 주체", canExport && d.backend_kind !== "vllm" ? authText(d) : null],
+            ["사용자 ID", canExport && d.backend_kind !== "vllm" ? authText(d) : null],
             ["컨텍스트 길이 검사", ctx ? `${label(CONTEXT_RESULT, ctx.result)} · 입력 ${ctx.input_tokens ?? "–"}토큰 / 한도 ${ctx.limit ?? "–"}` : "설정 안 됨"],
             ["정책", `${d.policy.policy_id ?? "–"} · 버전 ${d.policy.policy_version ?? "–"}`],
             ["프로필", d.policy.profile === "zeroday-lab" ? "시험 전용" : d.policy.profile, { problem: d.policy.profile === "zeroday-lab" }],
@@ -212,7 +212,7 @@ function Overview({ d, canExport, recordedAt }: { d: RuntimeRequestDetail; canEx
       </details>
       {canExport && d.backend_kind === "vllm" && <section aria-label="vLLM KV 출처 계측">
         <strong>vLLM KV 출처 계측</strong>
-        <Kv rows={[["요청 주체", authenticated ? authText(d) : "인증 계정 미확인"]]} />
+        <Kv rows={[["사용자 ID", authenticated ? authText(d) : "인증 계정 미확인"]]} />
         {reuse ? <Kv rows={[
           ["자기 계정에서 재사용", `${reuse.same_principal_blocks}블록`],
           ["다른 계정에서 재사용", `${reuse.cross_principal_blocks}블록`],

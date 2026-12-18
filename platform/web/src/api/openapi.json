@@ -274,6 +274,18 @@
         ],
         "summary": "Requests",
         "operationId": "requests_api_runtime_requests_get",
+        "parameters": [
+          {
+            "name": "identities",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Identities"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -281,6 +293,16 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RequestList"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
                 }
               }
             }
@@ -713,6 +735,53 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AccountActivity"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/runtime/kv-reuse": {
+      "get": {
+        "tags": [
+          "runtime"
+        ],
+        "summary": "Kv Reuse",
+        "operationId": "kv_reuse_api_runtime_kv_reuse_get",
+        "parameters": [
+          {
+            "name": "minutes",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "30",
+                "60"
+              ],
+              "type": "string",
+              "default": "30",
+              "title": "Minutes"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KvReuseWindow"
                 }
               }
             }
@@ -4967,6 +5036,184 @@
         "title": "InvalidItem",
         "description": "계약 검증에 실패한 항목. 버리지 않고 '형식 오류' 행으로 보여준다."
       },
+      "KvProducer": {
+        "properties": {
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "blocks": {
+            "type": "integer",
+            "exclusiveMaximum": 16384.0,
+            "minimum": 0.0,
+            "title": "Blocks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "department",
+          "blocks"
+        ],
+        "title": "KvProducer"
+      },
+      "KvReuseItem": {
+        "properties": {
+          "request_id": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{32}$",
+            "title": "Request Id"
+          },
+          "recorded_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Recorded At"
+          },
+          "principal_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$",
+            "title": "Principal Id"
+          },
+          "cache_isolation_applied": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Isolation Applied"
+          },
+          "same_principal_blocks": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 16384.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Same Principal Blocks"
+          },
+          "cross_principal_blocks": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 16384.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cross Principal Blocks"
+          },
+          "source_unknown_blocks": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "exclusiveMaximum": 16384.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Unknown Blocks"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "producers": {
+            "items": {
+              "$ref": "#/components/schemas/KvProducer"
+            },
+            "type": "array",
+            "title": "Producers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "request_id",
+          "recorded_at",
+          "principal_id",
+          "cache_isolation_applied",
+          "same_principal_blocks",
+          "cross_principal_blocks",
+          "source_unknown_blocks",
+          "reason",
+          "department",
+          "producers"
+        ],
+        "title": "KvReuseItem"
+      },
+      "KvReuseWindow": {
+        "properties": {
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Since"
+          },
+          "until": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Until"
+          },
+          "truncated": {
+            "type": "boolean",
+            "title": "Truncated"
+          },
+          "incomplete": {
+            "type": "boolean",
+            "title": "Incomplete"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/KvReuseItem"
+            },
+            "type": "array",
+            "maxItems": 2048,
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "required": [
+          "since",
+          "until",
+          "truncated",
+          "incomplete",
+          "items"
+        ],
+        "title": "KvReuseWindow"
+      },
       "LabReportResponse": {
         "properties": {
           "item": {
@@ -8131,6 +8378,28 @@
       },
       "RequestRow": {
         "properties": {
+          "principal_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Principal Id"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
           "event_id": {
             "type": "string",
             "title": "Event Id"

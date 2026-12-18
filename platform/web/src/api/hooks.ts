@@ -69,8 +69,8 @@ export function useRuntimeEvents(enabled = true, scope?: EventScope, refresh: nu
 }
 export const useRuntimeChecks = () =>
   useQuery({ queryKey: ["runtime", "checks"], queryFn: () => getJson<RuntimeCheckCoverage>("/api/runtime/checks"), ...live });
-export const useRequests = (enabled = true) =>
-  useQuery({ enabled, queryKey: ["runtime", "requests"], queryFn: () => getJson<RequestList>("/api/runtime/requests"), ...live });
+export const useRequests = (enabled = true, observer: string | null = null) =>
+  useQuery({ enabled, queryKey: observer === null ? ["runtime", "requests"] : ["runtime", "requests", observer], gcTime: observer === null ? undefined : 0, queryFn: () => getJson<RequestList>(observer === null ? "/api/runtime/requests" : "/api/runtime/requests?identities=true"), ...live });
 export const useLabReport = () =>
   useQuery({ queryKey: ["runtime", "lab-report"], queryFn: () => getJson<LabReportResponse>("/api/runtime/lab-report"), ...live });
 // 고객 Gateway는 항상 not_configured를 반환한다. 보고서가 아직 없거나 읽히지

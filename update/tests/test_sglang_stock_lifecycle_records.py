@@ -156,6 +156,7 @@ def termination_declared(monkeypatch):
         admission = deepcopy(original(version))
         if admission is not None:
             admission.pop("lifecycle_overlay", None)
+            admission.pop("callback_overlay", None)  # The callback part never comes without the lifecycle part.
             admission["engine_records"]["request_termination"] = {
                 "cause": LIFECYCLE, "checks": list(OVERLAY_CHECKS), "next": "EXAMPLE 2026-12-13 declaration"}
         return admission

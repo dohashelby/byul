@@ -36,6 +36,10 @@ PROFILES = {
 # These checks read the prepared callback session instead of a lifecycle recording.
 INFORMATIONAL_GAPS = frozenset({'CACHE_CALLBACK_WEAK_OBJECT_IDENTITY_UNAVAILABLE', 'DISTRIBUTED_NON_EXECUTE_RPC_UNSUPPORTED'})
 CALLBACK_CHECKS = frozenset({'LIF-13', 'REQ-14', 'REQ-15', 'REQ-16', 'REQ-17', 'REQ-18', 'REQ-19', 'REQ-20', 'REQ-21'})
+# The catalog feature of a release whose callback observer serves the engine-neutral cohort rows only
+# (2026-12-18, SGLang): it admits callback checks, never the native lifecycle; the prepared session names
+# the checks it serves (`engine_callbacks.served_checks`).
+CALLBACK_COHORT_FEATURE = 'engine_callback_cohort'
 
 
 # The page reader's per-row cap (runtime/assets/callback_page.py.txt MAX_ROW).
@@ -180,6 +184,8 @@ def native_capability(check_id, env=None, *, implementation="kubernetes"):
     if env is not None:
         from guard.adapters.engine_profiles import resolve
         profile = resolve(env.engine.name, env.engine.version, "native_lifecycle")
+        if not profile.available and check_id in CALLBACK_CHECKS:
+            profile = resolve(env.engine.name, env.engine.version, CALLBACK_COHORT_FEATURE)
         if implementation != "kubernetes" or not profile.available:
             return {"implemented": False, "reason": "ENGINE_SENSOR_PROFILE_UNREVIEWED",
                     "code_available": check_id in PROFILES, "profile_available": False, "runtime_qualified": False}
@@ -343,7 +349,7 @@ class EngineSensorExecutor:
         return self._artifact(draft, workdir, {'safe_facts': result, 'diagnostic_codes': gap})
 
     def _native(self, check, env, values, workdir):
-        from guard.adapters.engine_profiles import require
+        from guard.adapters.engine_profiles import require, supports
         from guard.collectors.lifecycle import load_prepared
         from guard.collectors import engine_callbacks
         from guard.runtime.bounded import strict_json
@@ -355,12 +361,25 @@ class EngineSensorExecutor:
         try:
             require(env.engine.name, env.engine.version, 'native_lifecycle')
         except ValueError:
-            raise ValueError('ENGINE_SENSOR_NATIVE_CONFIGURATION_INVALID') from None
+            # A release whose callback observer serves the cohort feature only (2026-12-18): a callback check
+            # goes on, and its prepared session's own feature is required below.
+            if check.id not in CALLBACK_CHECKS or not supports(env.engine.name, env.engine.version, CALLBACK_COHORT_FEATURE):
+                raise ValueError('ENGINE_SENSOR_NATIVE_CONFIGURATION_INVALID') from None
         def read(path):
             with Path(path).open('rb') as stream:
                 return strict_json(stream.read(262145), limit=262144)
         load = engine_callbacks.load_prepared if check.id in CALLBACK_CHECKS else load_prepared
         target, prepared, manifest = read(self.cfg['target']), load(self.cfg['prepared']), read(self.cfg['manifest'])
+        if check.id in CALLBACK_CHECKS:
+            # The prepared session's profile names the release feature it needs and the checks it serves
+            # (the vLLM sensor: the native lifecycle, every callback check).
+            try:
+                require(env.engine.name, env.engine.version, engine_callbacks.required_feature(prepared))
+            except ValueError:
+                raise ValueError('ENGINE_SENSOR_NATIVE_CONFIGURATION_INVALID') from None
+            served = engine_callbacks.served_checks(prepared)
+            if served is not None and check.id not in served:
+                raise ValueError('ENGINE_SENSOR_CALLBACK_CHECK_UNSUPPORTED')
         if (values['sensor_environment_sha256'] != env.ref().sha256
                 or any(values[key] != sha256_hex(canonical_json(value)) for key, value in (
                     ('sensor_target_sha256', target), ('sensor_prepared_sha256', prepared), ('sensor_manifest_sha256', manifest)))
@@ -460,6 +479,10 @@ class EngineSensorExecutor:
             return engine_callback_v1_stock.run(self, check, env, values, target, prepared, manifest, duration,
                                                 began, workdir)
         cases = manifest.get('cases'); projection.validate_cases(check.id, cases)
+        # The prepared session's request carrier (None: the vLLM sensor, whose bodies stay unchanged). It names the
+        # body field the engine keeps as its request id (the tag goes there too, besides X-Request-Id) and the
+        # engine's own per-request restriction for a case's allowed token IDs.
+        carrier = engine_callbacks.request_carrier(prepared)
         # Independent graph-on/off controls must send identical input bytes.
         # The optional comparison nonce is part of the policy-bound manifest;
         # other checks keep fresh cache-isolating nonces for every run.
@@ -519,7 +542,8 @@ class EngineSensorExecutor:
             transport('kubernetes-probe', [{'id': 'cb-9999', 'mode': 'json', 'method': 'POST', 'url': endpoint,
                 'headers': {'X-Request-Id': barrier, **self._auth(cases[0])},
                 'body': {'model': transport.api_model, 'messages': [{'role': 'user', 'content': nonce + ' barrier'}],
-                    'max_tokens': 1, 'stream': False, **({} if 'principal' in cases[0] else {'temperature': 0})}}], 30)
+                    'max_tokens': 1, 'stream': False, **({} if 'principal' in cases[0] else {'temperature': 0}),
+                    **({carrier['tag_body_field']: barrier} if carrier is not None else {})}}], 30)
         except (KubernetesBindingError, ValueError):
             cleanup.append('ENGINE_SENSOR_CALLBACK_BARRIER_UNAVAILABLE')
         for number, case in enumerate(() if 'ENGINE_SENSOR_LAB_OWNERSHIP_UNVERIFIED' in cleanup else cases):
@@ -537,12 +561,19 @@ class EngineSensorExecutor:
                     'content': projection.message_content(nonce + ' ' + case['prompt'], case.get('media'))}],
                 'max_tokens': case.get('max_tokens', 1), 'temperature': 0, 'stream': False}
             if 'allowed_token_ids' in case:
-                body['allowed_token_ids'] = case['allowed_token_ids']
+                if carrier is None:
+                    body['allowed_token_ids'] = case['allowed_token_ids']
+                else:
+                    # The engine's own per-request restriction (SGLang: a logit bias per token ID, a soft bias).
+                    restriction = carrier['allowed_token_ids']
+                    body[restriction['field']] = {str(token): restriction['bias'] for token in case['allowed_token_ids']}
             if 'principal' in case:
                 del body['temperature']  # Gateway가 표본 설정을 정한다
             salt = case.get('forged_salt', case.get('cache_salt'))
             if salt is not None:
                 body['cache_salt'] = salt
+            if carrier is not None:
+                body[carrier['tag_body_field']] = tag
             try:
                 headers = {'X-Request-Id': tag, **self._auth(case)}
             except ValueError:
@@ -590,7 +621,11 @@ class EngineSensorExecutor:
         served = [c for c in cases if outputs.get(c['case_id']) is not None or c['case_id'] in elapsed]
         # Gateway가 4xx로 막은 위조 요청은 엔진에 닿지 않는다.
         rejected = {t['case_id'] for t in trials if t['capture_complete'] and type(t['outcome']) is int and 400 <= t['outcome'] < 500}
-        rows = projection.gateway_rows(events, secret, served, gateway_ids) if gateway else projection.computed_rows(events, secret, tags)
+        # Engine-neutral rows of a session whose observer writes engine-specific rows (None: the vLLM sensor).
+        neutral = engine_callbacks.neutral_events(prepared, events)
+        rows = (projection.gateway_rows(events, secret, served, gateway_ids) if gateway
+                else projection.neutral_computed_rows(neutral, secret, tags) if neutral is not None
+                else projection.computed_rows(events, secret, tags))
         if gateway and any(case['case_id'] not in rows for case in served):
             cleanup.append('ENGINE_SENSOR_GATEWAY_REQUEST_BINDING_UNAVAILABLE')
         if check.id == 'REQ-14':
@@ -601,7 +636,8 @@ class EngineSensorExecutor:
         elif check.id == 'REQ-16':
             result = projection.project_cache_context(cases, rows, values)
         elif check.id == 'REQ-18':
-            result = projection.project_slot(cases, outputs, events, secret, tags)
+            result = (projection.project_neutral_slot(cases, outputs, neutral, secret, tags) if neutral is not None
+                      else projection.project_slot(cases, outputs, events, secret, tags))
         elif check.id == 'REQ-19':
             result = projection.project_kernel_bounds(cases, events, secret, tags)
         elif check.id == 'REQ-20':
@@ -625,7 +661,8 @@ class EngineSensorExecutor:
             'duration': duration, 'options': self.cfg.get('comparison_settings', {})},
             sorted({c['principal'] for c in cases if 'principal' in c}))
         fixture = {'schema': 'guard-native-trials/1', 'check': check.id, 'cases': cases,
-            'reference_outputs': manifest.get('reference_outputs'), 'lab_contexts': manifest.get('lab_contexts')}
+            'reference_outputs': manifest.get('reference_outputs'), 'lab_contexts': manifest.get('lab_contexts'),
+            **({'request_carrier': carrier} if carrier is not None else {})}
         comparison = {'model_inventory_sha256': env.model.inventory_sha256,
             'fixture_sha256': sha256_hex(canonical_json(fixture)),
             'config_sha256': sha256_hex(canonical_json(conditions)) if target.get('comparison_config') or self.cfg.get('comparison_settings') else None,
@@ -650,17 +687,18 @@ class EngineSensorExecutor:
                     for case_id, rid in gateway_ids.items() if type(rid) is str and re.fullmatch('[0-9a-f]{32}', rid)]}
                    if gateway else {}),
                 'run_binding': {key: values[key] for key in ('sensor_environment_sha256', 'sensor_target_sha256', 'sensor_prepared_sha256', 'sensor_manifest_sha256')},
+                **({'request_carrier': carrier} if carrier is not None else {}),
                 **({'comparison_nonce_sha256': sha256_hex(nonce.encode())} if 'comparison_nonce' in manifest else {}),
                 **({'lab_switches': switches} if lab is not None else {})},
             'required_branches': REQUIRED_BRANCHES[check.id]}
         if timing_part is not None:
             from . import cache_timing_group as group
             wanted = {projection.tag_digest(secret, tag) for tag in tags.values()}
-            actors = sorted({e['process_sha256'] for e in events
+            actors = (projection.lookup_actors(neutral, secret, tags) if neutral is not None else sorted({e['process_sha256'] for e in events
                 if e.get('point') == projection.COMPUTED and e.get('phase') == 'RETURN'
                 and e.get('entry_qualified_before') is True and e.get('entry_qualified_after') is True
                 and (e.get('fields') or {}).get('request_sha256') in wanted
-                and type(e.get('process_sha256')) is str and re.fullmatch('[0-9a-f]{64}', e['process_sha256'])})
+                and type(e.get('process_sha256')) is str and re.fullmatch('[0-9a-f]{64}', e['process_sha256'])}))
             record = {'schema': group.CAPTURE_SCHEMA, 'index': timing_part['index'],
                 'part_sha256': sha256_hex(canonical_json(manifest)), 'scope': deepcopy(timing_part['scope']),
                 'runtime_binding': (payload['transport'] or {}).get('binding'), 'actors': actors,

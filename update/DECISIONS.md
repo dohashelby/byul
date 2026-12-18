@@ -17,6 +17,7 @@
   4. REQ-07, OBS-09
   - 생산자 등록이 필요한 점검(REQ-08·09·10·19·20)은 vLLM도 아직 검증 PASS가 아니라서 그다음에 본다.
 - **REQ-12 결속 근거(설계 결정):** A·B는 같은 외부 ID를 쓰므로 엔진 HTTP 계층이 기록한 연결 종료 행으로 A를, 그 뒤의 유일한 다른 할당으로 B를 정한다. 보낸 순서만으로 추정하지 않는다. 출력 수신자는 `TokenizerManager._wait_one_response` 출력 흐름의 `SG_DELIVERY` 행(ID 해시와 종료 종류만)으로 본다. 설계 6절.
+- **REQ-17·REQ-18(3단계, 설계 결정):** 판본 행 `stock_campaign.callback_overlay`로 센서 체인의 `engine_callbacks` 부분을 lifecycle 부분 옆에 붙인다(인자 없음). 기록은 vLLM callback 봉투로 남기고 엔진 중립 행(`guard-engine-callback-neutral/1`)으로 바꿔 읽는다. 요청 표식은 본문 `rid`, 제한 요청은 SGLang의 요청별 `logit_bias`(hard mask가 아닌 강한 bias, R 자신의 출력은 비교하지 않음)다. 자리는 KV 요청 행(`req_pool_idx`), sampler 상태는 prefill 배치마다 다시 만드는 배치 값이다. SGLang에는 `native_lifecycle`을 주지 않고 `engine_callback_cohort`만 준다. 설계 7절.
 - **유지:** 판정 규칙(binary-v3)은 바꾸지 않는다. 관측은 읽기만 하고 엔진 동작을 바꾸지 않는다. 원문·토큰은 기록하지 않고 요청 ID는 해시로만 남긴다.
 
 ## 2026-12-17 — SGLang 공급 기동 5개(SUP-05·09·10·11, LIF-01)도 공급 창 별도 소유 Pod로 연다

@@ -821,6 +821,118 @@ def project_slot(cases, outputs, events, secret, tags):
         'full_scope': not missing and not violations, 'missing': missing}
 
 
+# Engine-neutral callback rows (2026-12-18): an engine adapter turns its own qualified callback rows into
+# these (`prefix_lookup`, `slot_assign`, `slot_release`, `sampler_state`), naming its own units. The
+# projections below read them the way `computed_rows`/`project_slot` read the vLLM rows.
+NEUTRAL_SCHEMA = 'guard-engine-callback-neutral/1'
+_DIGEST = re.compile('[0-9a-f]{64}')
+
+
+def _neutral_rows(neutral, kind):
+    return [(index, row) for index, row in enumerate(neutral or ())
+            if type(row) is dict and row.get('schema') == NEUTRAL_SCHEMA and row.get('kind') == kind
+            and type(row.get('process_sha256')) is str and _DIGEST.fullmatch(row['process_sha256'])
+            and type(row.get('request_sha256')) is str and _DIGEST.fullmatch(row['request_sha256'])]
+
+
+def neutral_computed_rows(neutral, secret, tags):
+    """`computed_rows` over engine-neutral prefix lookups: the same {case_id: [{tokens, hashes, salt, media}]}.
+
+    `tokens` is the adopted cached prefix in tokens; an engine without block hashes or media positions
+    leaves them None (no projection reads them for the checks such an engine serves).
+    """
+    cases = {tag_digest(secret, tag): case_id for case_id, tag in tags.items()}
+    rows = {}
+    for _, row in _neutral_rows(neutral, 'prefix_lookup'):
+        case_id = cases.get(row['request_sha256'])
+        if case_id is not None and type(row.get('tokens')) is int and 0 <= row['tokens'] < 2**63:
+            rows.setdefault(case_id, []).append({'tokens': row['tokens'], 'hashes': None,
+                'salt': row.get('salt_sha256'), 'media': None})
+    return rows
+
+
+def lookup_actors(neutral, secret, tags):
+    """The processes whose prefix lookups served this trial's tagged requests (REQ-17 timing parts)."""
+    wanted = {tag_digest(secret, tag) for tag in tags.values()}
+    return sorted({row['process_sha256'] for _, row in _neutral_rows(neutral, 'prefix_lookup')
+                   if row['request_sha256'] in wanted})
+
+
+def _neutral_stale(row):
+    """Whether the batch's restriction state was in use for an unrestricted request among unrestricted peers.
+
+    None when the request or a batch peer is itself restricted (the state is then expected) or unknown.
+    """
+    if row.get('restricted') is not False or row.get('batch_peers_restricted') is not False:
+        return None
+    in_use = row.get('batch_restriction_in_use')
+    return in_use if type(in_use) is bool else None
+
+
+def project_neutral_slot(cases, outputs, neutral, secret, tags):
+    """REQ-18 over engine-neutral slot rows: the question and codes of `project_slot`.
+
+    `slot_reused`: the restricted request R and the reused request B each got a new slot in the same
+    process, B after R, at the same slot, and R itself was restricted. The sampler state is the state the
+    engine built for B's batch at B's slot; a restriction in use there while B and every batch peer are
+    unrestricted is stale. A reused slot whose output differs from a deterministic standalone control, or a
+    stale restriction on a reused slot, is a violation. R's own output is never compared.
+    """
+    assigns = [(index, row) for index, row in _neutral_rows(neutral, 'slot_assign')
+               if type(row.get('slot')) is int and 0 <= row['slot'] < 2**63]
+    states = [(index, row) for index, row in _neutral_rows(neutral, 'sampler_state')
+              if type(row.get('slot')) is int and 0 <= row['slot'] < 2**63]
+    digest = lambda case: tag_digest(secret, tags[case['case_id']]) if case and case['case_id'] in tags else None
+    alone = [outputs.get(c['case_id']) for c in cases if c['role'] == 'standalone']
+    missing = []
+    if len(alone) < 2 or None in alone or len(set(alone)) != 1:
+        missing.append('standalone_control_not_deterministic')
+    rows = []
+    for index, case in enumerate(cases):
+        if case['role'] != 'reused':
+            continue
+        previous = next((c for c in reversed(cases[:index]) if c['role'] == 'restricted'), None)
+        current_id, former_id = digest(case), digest(previous)
+        current = [(i, row) for i, row in assigns if row['request_sha256'] == current_id]
+        former = [(i, row) for i, row in assigns if row['request_sha256'] == former_id]
+        row = {'slot_reused': None, 'output_matches_standalone': bool(alone) and outputs.get(case['case_id']) == alone[0],
+               'sampler_state_observed': False, 'stale_restriction_at_sampling': None}
+        if len(current) > 1 or len(former) > 1:
+            missing.append('slot_batch_process_binding_unavailable')
+        elif current and former:
+            (b_index, b_row), (r_index, r_row) = current[0], former[0]
+            row['slot_reused'] = (r_index < b_index and r_row['process_sha256'] == b_row['process_sha256']
+                                  and r_row['slot'] == b_row['slot'] and r_row.get('restricted') is True)
+        if len(current) == 1:
+            b_index, b_row = current[0]
+            seen = [state for i, state in states if i > b_index and state['request_sha256'] == current_id
+                    and state['process_sha256'] == b_row['process_sha256'] and state['slot'] == b_row['slot']]
+            stale = [_neutral_stale(state) for state in seen]
+            row['sampler_state_observed'] = bool(seen)
+            row['stale_restriction_at_sampling'] = (True if True in stale
+                                                    else False if seen and all(value is False for value in stale) else None)
+        rows.append(row)
+    if not rows or not all(r['slot_reused'] for r in rows):
+        missing.append('slot_reuse_not_observed')
+    if not all(r['sampler_state_observed'] for r in rows):
+        missing.append('sampler_state_not_observed')
+    elif any(r['stale_restriction_at_sampling'] is None for r in rows):
+        missing.append('sampler_state_restriction_undecided')
+    violations = [r for r in rows if r['slot_reused'] and not r['output_matches_standalone']]
+    if 'standalone_control_not_deterministic' in missing:
+        violations = []
+    # The state built for B's batch carrying a restriction nobody in that batch asked for is a direct violation.
+    violations += [r for r in rows if r['slot_reused'] and r['stale_restriction_at_sampling'] and r not in violations]
+    missing = list(dict.fromkeys(missing))
+    slot_units = {row.get('slot_unit') for _, row in assigns}
+    sampler_units = {row.get('sampler_state_unit') for _, row in states}
+    return {'rows': rows, 'runner': 'engine_neutral',
+            'slot_unit': next(iter(slot_units)) if len(slot_units) == 1 else None,
+            'sampler_state_unit': next(iter(sampler_units)) if len(sampler_units) == 1 else None,
+            'violation': True if violations else (None if missing else False),
+            'full_scope': not missing and not violations, 'missing': missing}
+
+
 KERNEL_POINTS = ('prepare_prefill_inputs', 'prepare_pos_seq_lens')
 KERNEL_BLOCK = 1024
 

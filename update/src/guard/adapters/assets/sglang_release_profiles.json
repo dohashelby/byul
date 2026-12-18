@@ -53,8 +53,9 @@
       "usage_report_source": null,
       "stock_campaign": {
         "schema": "guard-stock-campaign-admission/1",
-        "basis": "아래 실행기는 기본 대상에서 HTTP 정상 절차와 Kubernetes 읽기를 실제로 한다. 2026-12-18 사용자 결정으로 기동 명령은 그대로 두고 sitecustomize 센서 체인(lifecycle 부분)만 붙여 `lifecycle_overlay.checks`의 엔진 기록을 읽는다(ASGI 미들웨어는 import hook). 아직 변환기·관측기가 없는 엔진 기록 단계는 `engine_records`의 원인 코드로 미시도 처리한다.",
+        "basis": "아래 실행기는 기본 대상에서 HTTP 정상 절차와 Kubernetes 읽기를 실제로 한다. 2026-12-18 사용자 결정으로 기동 명령은 그대로 두고 sitecustomize 센서 체인만 붙인다. lifecycle 부분은 `lifecycle_overlay.checks`의 엔진 기록을(ASGI 미들웨어는 import hook), engine_callbacks 부분은 `callback_overlay.checks`(REQ-17·REQ-18)의 엔진 callback 기록을 읽는다(요청 표식은 본문 rid). 아직 변환기·관측기가 없는 엔진 기록 단계는 `engine_records`의 원인 코드로 미시도 처리한다.",
         "lifecycle_overlay": {"profile": "sglang-native-lifecycle-metadata/2", "checks": ["LIF-10", "LIF-12", "REQ-12"]},
+        "callback_overlay": {"profile": "sglang-engine-callback-metadata/1", "checks": ["REQ-17", "REQ-18"]},
         "executors": [
           "boundary_egress", "engine_sensor", "initialization", "input_validation", "log_analysis",
           "log_integrity", "observation_state", "profiler_observation", "request_termination",
@@ -64,8 +65,8 @@
         "supply_window": ["LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"],
         "supply_window_basis": "2026-12-15 사용자 결정: 이 판본의 공급 창을 점검별로 켠다(SUP-07 변조 compile·kernel 캐시 소비, SUP-12 비승인 가중치 reader, 둘 다 영향도 HIGH; 2026-12-13 '공급 창은 SGLang에서 끈다'를 이 두 점검에 한해 뒤집음). 창 역할 탐침은 서빙 엔진이 아닌 별도 소유 Pod에서 엔진을 직접 기동(SUP-07, 창 GPU Pod)하거나 설치된 기본 적재기를 구동(SUP-12, GPU 없는 Pod)한다(.github/scripts/gpu63/supply_engine_profiles.json). 엔진 안 센서·생산자 등록은 하지 않는다. 2026-12-17 사용자 결정으로 공급 기동 점검 LIF-01(창 GPU Pod에서 단계별 비용), SUP-05(GPU 없는 Pod에서 변조 shard 소비), SUP-09·SUP-11(설치 설정 적재기의 원격 코드 신뢰·Python 모드), SUP-10(설치 plugin entry point 적재)도 같은 방식으로 창에서 본다. 엔진 안 센서·생산자 등록은 하지 않는다.",
         "engine_records": {
-          "engine_sensor": {"cause": "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT", "checks": ["REQ-17", "REQ-18", "REQ-19", "REQ-20"],
-                            "next": "SGLang scheduler·cache 관측 지점 고정값과 생산자 등록"},
+          "engine_sensor": {"cause": "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT", "checks": ["REQ-19", "REQ-20"],
+                            "next": "SGLang 입력 준비 kernel·graph 관측 지점 고정값과 생산자 등록(REQ-17·REQ-18은 callback_overlay로 엔진 기록을 읽는다)"},
           "initialization": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-07"],
                              "next": "SGLang scheduler·detokenizer 초기화 사건 관측기"},
           "profiler_observation": {"cause": "SGLANG_PROFILER_SCOPE_UNDECLARED", "checks": ["LIF-14"],
@@ -123,8 +124,9 @@
       "usage_report_source": null,
       "stock_campaign": {
         "schema": "guard-stock-campaign-admission/1",
-        "basis": "아래 실행기는 기본 대상에서 HTTP 정상 절차와 Kubernetes 읽기를 실제로 한다. 2026-12-18 사용자 결정으로 기동 명령은 그대로 두고 sitecustomize 센서 체인(lifecycle 부분)만 붙여 `lifecycle_overlay.checks`의 엔진 기록을 읽는다(ASGI 미들웨어는 import hook). 아직 변환기·관측기가 없는 엔진 기록 단계는 `engine_records`의 원인 코드로 미시도 처리한다.",
+        "basis": "아래 실행기는 기본 대상에서 HTTP 정상 절차와 Kubernetes 읽기를 실제로 한다. 2026-12-18 사용자 결정으로 기동 명령은 그대로 두고 sitecustomize 센서 체인만 붙인다. lifecycle 부분은 `lifecycle_overlay.checks`의 엔진 기록을(ASGI 미들웨어는 import hook), engine_callbacks 부분은 `callback_overlay.checks`(REQ-17·REQ-18)의 엔진 callback 기록을 읽는다(요청 표식은 본문 rid). 아직 변환기·관측기가 없는 엔진 기록 단계는 `engine_records`의 원인 코드로 미시도 처리한다.",
         "lifecycle_overlay": {"profile": "sglang-native-lifecycle-metadata/2", "checks": ["LIF-10", "LIF-12", "REQ-12"]},
+        "callback_overlay": {"profile": "sglang-engine-callback-metadata/1", "checks": ["REQ-17", "REQ-18"]},
         "executors": [
           "boundary_egress", "engine_sensor", "initialization", "input_validation", "log_analysis",
           "log_integrity", "observation_state", "profiler_observation", "request_termination",
@@ -134,8 +136,8 @@
         "supply_window": ["LIF-01", "SUP-07", "SUP-05", "SUP-09", "SUP-10", "SUP-11", "SUP-12"],
         "supply_window_basis": "2026-12-15 사용자 결정: 이 판본의 공급 창을 점검별로 켠다(SUP-07 변조 compile·kernel 캐시 소비, SUP-12 비승인 가중치 reader, 둘 다 영향도 HIGH; 2026-12-13 '공급 창은 SGLang에서 끈다'를 이 두 점검에 한해 뒤집음). 창 역할 탐침은 서빙 엔진이 아닌 별도 소유 Pod에서 엔진을 직접 기동(SUP-07, 창 GPU Pod)하거나 설치된 기본 적재기를 구동(SUP-12, GPU 없는 Pod)한다(.github/scripts/gpu63/supply_engine_profiles.json). 엔진 안 센서·생산자 등록은 하지 않는다. 2026-12-17 사용자 결정으로 공급 기동 점검 LIF-01(창 GPU Pod에서 단계별 비용), SUP-05(GPU 없는 Pod에서 변조 shard 소비), SUP-09·SUP-11(설치 설정 적재기의 원격 코드 신뢰·Python 모드), SUP-10(설치 plugin entry point 적재)도 같은 방식으로 창에서 본다. 엔진 안 센서·생산자 등록은 하지 않는다.",
         "engine_records": {
-          "engine_sensor": {"cause": "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT", "checks": ["REQ-17", "REQ-18", "REQ-19", "REQ-20"],
-                            "next": "SGLang scheduler·cache 관측 지점 고정값과 생산자 등록"},
+          "engine_sensor": {"cause": "SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT", "checks": ["REQ-19", "REQ-20"],
+                            "next": "SGLang 입력 준비 kernel·graph 관측 지점 고정값과 생산자 등록(REQ-17·REQ-18은 callback_overlay로 엔진 기록을 읽는다)"},
           "initialization": {"cause": "SGLANG_LIFECYCLE_OBSERVER_ABSENT", "checks": ["LIF-07"],
                              "next": "SGLang scheduler·detokenizer 초기화 사건 관측기"},
           "profiler_observation": {"cause": "SGLANG_PROFILER_SCOPE_UNDECLARED", "checks": ["LIF-14"],

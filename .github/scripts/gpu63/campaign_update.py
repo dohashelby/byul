@@ -418,6 +418,10 @@ def stock_release_pair(stock, releases):
     if all(present) and len({json.dumps(admission.get("lifecycle_overlay"), sort_keys=True)
                              for admission in admissions.values()}) != 1:
         raise ValueError("CAMPAIGN_STOCK_LIFECYCLE_MIXED")
+    # So is the callback overlay (2026-12-18, REQ-17·REQ-18 engine callback records).
+    if all(present) and len({json.dumps(admission.get("callback_overlay"), sort_keys=True)
+                             for admission in admissions.values()}) != 1:
+        raise ValueError("CAMPAIGN_STOCK_CALLBACK_MIXED")
     return admissions if all(present) else {}
 
 
@@ -456,6 +460,10 @@ def prepare_stock_side(stock, root, side, release, model_root, *, collection_pro
     engine-neutral asset is written by `install_approved_template`). The PLT-09 lab receivers and the lab
     Gateway share the namespace as on vLLM; the engine's PLT-09 sender files go into its own stock `/cache`
     (`STOCK_RECORD_DIR`, written by `boot`) instead of an added mount.
+
+    A row with a `lifecycle_overlay` (2026-12-18) adds the sensor chain's lifecycle part, and with a
+    `callback_overlay` also its `engine_callbacks` part (`attach_stock_lifecycle`): environment and mounts only,
+    the launch unchanged.
     """
     folder = _owned_directory(root / side, 0o755)
     run = root.name + "-" + side
@@ -472,21 +480,29 @@ def prepare_stock_side(stock, root, side, release, model_root, *, collection_pro
              "probe": probe, "cache": cache, "folder": folder, "overlay": None, "stock_only": True,
              "record_dirs": record_dirs, "overlay_hosts": {}, "session": None, "chain": None, "callback": None,
              "native_input": None, "requalify": False, "projection_window": None}
-    declared = (stock.stock_admission(release) or {}).get("lifecycle_overlay")
+    admission = stock.stock_admission(release) or {}
+    declared, callback = admission.get("lifecycle_overlay"), admission.get("callback_overlay")
+    if callback is not None and declared is None:
+        raise ValueError("CAMPAIGN_STOCK_CALLBACK_REQUIRES_LIFECYCLE")
     if declared is not None:
-        state.update(attach_stock_lifecycle(stock, folder, release, metadata, deployment, declared))
+        state.update(attach_stock_lifecycle(stock, folder, release, metadata, deployment, declared, callback=callback))
     return state
 
 
-def attach_stock_lifecycle(stock, folder, release, metadata, deployment, declared):
+def attach_stock_lifecycle(stock, folder, release, metadata, deployment, declared, *, callback=None):
     """The release row's lifecycle overlay on a stock-only release (2026-12-18 user decision).
 
-    `declared` is the row's `stock_campaign.lifecycle_overlay` ({profile, checks}). The lifecycle part alone
-    joins the sensor chain: no callback, native-input or startup-trace part, and no argument (`attach_sensors`
-    with neither middleware nor profiler), so the launch stays the release's stock argv and the target's
+    `declared` is the row's `stock_campaign.lifecycle_overlay` ({profile, checks}). The lifecycle part joins the
+    sensor chain with no native-input or startup-trace part and no argument (`attach_sensors` with neither
+    middleware nor profiler), so the launch stays the release's stock argv and the target's
     `guard_sensor_overlay` names only the environment. The engine has no middleware option: the observer adds
     its ASGI middleware from an import hook (`asgi_import_hook`). Only `checks` get the prepared manifest; the
     other lifecycle members keep their declared engine-record absence.
+
+    `callback` is the row's `stock_campaign.callback_overlay` ({profile, checks}, step 3 of the decision): its
+    callback session of this release joins the chain as the `engine_callbacks` part (its mount and the callback
+    root on PYTHONPATH, still no argument), writing under the lifecycle data mount in its own session directory.
+    Only its `checks` (REQ-17, REQ-18) get the callback prepared and case manifests.
     """
     import shutil
     from guard.collectors import lifecycle
@@ -508,14 +524,26 @@ def attach_stock_lifecycle(stock, folder, release, metadata, deployment, declare
     # PART_MOUNTS["lifecycle"] needs the traces mount even without profiler arguments.
     traces = _owned_directory(folder / "profiler-traces", 0o755)
     _owned_directory(traces / prepared["session"], 0o700, engine=True)
-    chain = sensor_chain.prepare(folder / "sensor-chain", {"lifecycle": pod_assets})
-    parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
+    parts_dirs = {"lifecycle": pod_assets}
     hosts = {"sensor-chain": str(folder / "sensor-chain"), "lifecycle-assets": str(pod_assets),
              "lifecycle-data": str(journal), "profiler-traces": str(traces)}
+    added = {}
+    if callback is not None:
+        (pod_assets / "engine-callbacks").mkdir(mode=0o755)  # Mount point of the callback sensor.
+        callbacks, session = prepare_callbacks(folder / "engine-callbacks", profile=callback["profile"],
+                                               release=release["version"])
+        # The callback sensor writes its rows under the lifecycle data root, in its own session directory.
+        _owned_directory(journal / session["session"], 0o700, engine=True)
+        parts_dirs["engine_callbacks"] = callbacks
+        hosts["engine-callbacks"] = str(callbacks)
+        added = {"callback_prepared": callbacks / "manifest.json", "callback": session,
+                 "callback_manifests": folder / "callback-manifests", "callback_checks": list(callback["checks"])}
+    chain = sensor_chain.prepare(folder / "sensor-chain", parts_dirs)
+    parts = {row["name"]: row["sitecustomize_sha256"] for row in chain["parts"]}
     overlay = attach_sensors(deployment, metadata, hosts, parts, prepared["session"], profiler=False, middleware=False)
     return {"overlay": overlay, "overlay_hosts": hosts, "lifecycle_prepared": assets / "manifest.json",
             "session": prepared["session"], "chain": chain, "lifecycle_checks": list(declared["checks"]),
-            "asgi_import_hook": True}
+            "asgi_import_hook": True, **added}
 
 
 def prepare_native_input(stock, folder, release):
@@ -773,17 +801,23 @@ def supply_roots(metadata):
     return ["/models", template, hf]
 
 
-def prepare_callbacks(output, *, supply_roots=None, requalify=False):
+def prepare_callbacks(output, *, supply_roots=None, requalify=False, profile=None, release=None):
     """One engine callback session per version (default options: no lab faults, no kernel checks).
 
     `supply_roots` turns on the SUP-03 supply-read observer with inotify (settings only).
     `requalify` adds the re-qualification observers (runner consumption, sampling limits, V1
     kernel/graph tagged by the fixed graph case prompts); the callback sources do not change.
+    `profile` and `release` (a stock release's `callback_overlay`, 2026-12-18) select that release-row
+    callback profile instead; it takes none of the options above.
     """
     from guard.collectors import engine_callbacks
     options = {"supply_roots": supply_roots, "supply_watch": True} if supply_roots else {}
     if requalify:
         options.update(requal_run.CALLBACK_FLAGS, v1_kernel_graph_prompts=requal_run.graph_prompts())
+    if profile is not None or release is not None:
+        if options:
+            raise ValueError("CAMPAIGN_CALLBACK_PROFILE_OPTIONS_INVALID")
+        options = {"profile": profile, "release": release}
     manifest = engine_callbacks.prepare_assets(output, **options)
     if engine_callbacks.load_prepared(output) != manifest:
         raise ValueError("CAMPAIGN_CALLBACK_PREPARED_CHANGED")
@@ -810,22 +844,27 @@ def callback_cases(scratch):
             "REQ-18": gpu_a_run_inputs.cases("req18-slot")}
 
 
-def callback_manifests(callback, environment, target, cases, output, *, write=None):
+def callback_manifests(callback, environment, target, cases, output, *, write=None, checks=CALLBACK_CHECKS):
     """Case manifests bound to one version's callback session, ENV and target.
 
     REQ-17 is the two-part timing group (parts first, the group last). `write` puts
-    one file in place (the candidate side publishes them atomically). Returns
-    {check: manifest path}.
+    one file in place (the candidate side publishes them atomically). `checks`: the
+    callback checks this version's session serves (a stock release's `callback_overlay`
+    names them, 2026-12-18). Returns {check: manifest path}.
     """
     from guard.executors import cache_timing_group as group
     from guard.executors import engine_callback_projection as projection
     from guard.models import canonical_json, sha256_hex
+    if type(checks) not in (list, tuple) or not checks or set(checks) - set(CALLBACK_CHECKS) or len(set(checks)) != len(checks):
+        raise ValueError("CAMPAIGN_CALLBACK_CHECKS_INVALID")
     write = write or (lambda path, raw: path.write_bytes(raw))
     common = {"schema": projection.SCHEMA, "session": callback["session"],
               "target_sha256": sha256_hex(canonical_json(target)),
               "environment_ref": environment.ref().model_dump(mode="json")}
     paths = {}
     for check in CALLBACK_CHECKS:
+        if check not in checks:
+            continue
         folder = Path(output) / check
         folder.mkdir(parents=True, exist_ok=True)
         if check == "REQ-17":
@@ -1486,12 +1525,14 @@ def campaign_configuration(pack, envs, checks, targets, states, store, scenarios
                  and cid in states[side].get("lifecycle_checks", SHARED_LIFECYCLE_SESSION_ORDER)]
     # One callback session per version; the candidate manifests appear with its target. A check on its
     # declared engine-record absence entry (both releases declare no callback records, 2026-12-13) binds none.
+    # A stock release's callback overlay (2026-12-18) names the checks its session serves.
     absence_entries = campaign.absence_entry_checks(config)
     fragments += [(side, {"engine_sensor": {"prepared": str(states[side]["callback_prepared"]),
                                             "manifest": str(states[side]["callback_manifests"] / cid / "manifest.json"),
                                             "max_duration_seconds": 300}}, cid)
                   for side in SIDES for cid in CALLBACK_CHECKS
-                  if cid in selected and cid not in absence_entries and states[side].get("callback_prepared") is not None]
+                  if cid in selected and cid not in absence_entries and states[side].get("callback_prepared") is not None
+                  and cid in states[side].get("callback_checks", CALLBACK_CHECKS)]
     merged = campaign.merge_fragments(config, pack, fragments)
     # REQ-07 runs its fixed-template challenge on the approved-template launch (2026-12-01).
     req07 = config.get("check_config", {}).get("REQ-07")
@@ -1669,7 +1710,8 @@ def execute(args):
                                                 "engine_record_absence": {name: item.get("cause") for name, item
                                                                           in row["engine_records"].items()},
                                                 "supply_window": list(row.get("supply_window", [])),
-                                                "lifecycle_overlay": row.get("lifecycle_overlay")}
+                                                "lifecycle_overlay": row.get("lifecycle_overlay"),
+                                                "callback_overlay": row.get("callback_overlay")}
                                          for side, row in admissions.items()}
         stock.save(export, "model-inventory.json", stock.require_model(root, args.model_root, approved))
         result["phase"] = "stale-namespaces"
@@ -1704,8 +1746,10 @@ def execute(args):
         os.environ.update({ROLE_KEY_ENV[name]: token for name, token in tokens.items()})
         for state in states.values():
             state["gateway_tokens"] = tokens
-        # No callback session on a stock-only release: no REQ-17·18 case manifests either.
-        cases = None if stock_only else callback_cases(root / "callback-cases")
+        # The REQ-17·18 cases go to every version that carries a callback session (every vLLM version; a stock-only
+        # release only with its callback overlay, 2026-12-18).
+        cases = (callback_cases(root / "callback-cases")
+                 if any(states[side].get("callback") is not None for side in SIDES) else None)
         # SUP-03 role copies of the non-weight model files are made before any main engine boots, so no
         # copy read happens while an engine supply record is open (2026-12-04 decision, before-main phase).
         # A stock-only release names no before-main check (`campaign_window_checks`): its other checks keep
@@ -1723,9 +1767,9 @@ def execute(args):
         candidate_dir = _owned_directory(captures / "candidate", 0o700)
         declared_path = stock.save(candidate_dir, "declared-environment.json", declared.model_dump(mode="json"))
         envs = [observed["environment"], declared]
-        if not stock_only:
+        if baseline.get("callback") is not None:
             callback_manifests(baseline["callback"], observed["environment"], observed["target"], cases,
-                               baseline["callback_manifests"])
+                               baseline["callback_manifests"], checks=baseline.get("callback_checks", CALLBACK_CHECKS))
         # OBS-11: one collection session per version, declared now and exercised on that version's probe.
         obs11 = {side: secrets.token_hex(16) for side in SIDES} if "OBS-11" in checks else {}
         if obs11:
@@ -1830,9 +1874,10 @@ def execute(args):
 
         def publish_candidate(captured):
             # Callback manifests name the published target, so they go first; the target last.
-            if not stock_only:
+            if candidate.get("callback") is not None:
                 callback_manifests(candidate["callback"], declared, json.loads(captured["target"]), cases,
-                                   candidate["callback_manifests"], write=publish)
+                                   candidate["callback_manifests"], write=publish,
+                                   checks=candidate.get("callback_checks", CALLBACK_CHECKS))
             publish(candidate_target, captured["target"])
 
         after_checks = [cid for cid in window_checks if cid not in supply_window.BEFORE_MAIN_CHECKS]

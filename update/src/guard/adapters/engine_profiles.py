@@ -104,11 +104,24 @@ def require(engine, version, feature):
     return result
 
 
+# A transport whose evidence another catalog feature also serves (tried in this order after the primary one).
+# The engine-callback transport also carries the engine-neutral callback cohort of a release whose observer
+# serves only that (2026-12-18, SGLang REQ-17·REQ-18); every release with the primary feature resolves as before.
+TRANSPORT_ALTERNATE_FEATURES = {'kubernetes-owned-engine-callback-http-v1': ('engine_callback_cohort',)}
+
+
 def require_transport(engine, version, transport_profile):
     feature = TRANSPORT_FEATURES.get(transport_profile)
     if feature is None:
         raise ValueError('TRANSPORT_PROFILE_UNREGISTERED')
-    return require(engine, version, feature)
+    primary = resolve(engine, version, feature)
+    if primary.available:
+        return primary
+    for alternate in TRANSPORT_ALTERNATE_FEATURES.get(transport_profile, ()):
+        selected = resolve(engine, version, alternate)
+        if selected.available:
+            return selected
+    raise ValueError(primary.reason)
 
 
 def register_profile(profile):

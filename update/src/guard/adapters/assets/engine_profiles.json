@@ -218,6 +218,20 @@
       "qualification": "2026-12-18 사용자 결정: 일괄 실측 기본 대상에 기동 명령을 바꾸지 않고 붙이는 SGLang 요청 수명 관측(/2). /1 관측기 bytes를 그대로 쓰고 판본 행(sglang_lifecycle_release_rows.json)의 고정값으로 설정하며, ASGI 미들웨어는 import hook으로 붙인다. REQ-12·LIF-12는 엔진 중립 request-attempt 전송(request_attempts)으로 보내고 출력 전달은 `_wait_one_response` 기록으로 본다. 0.5.23 행은 관측 함수 단위로 0.5.22와 대조했다. 태그 소스 후보이고 GPU 실측·생산자 등록은 하지 않았다. 근거 docs/dev-1/sglang-engine-observation.md."
     },
     {
+      "id": "sglang-stock-callback-overlay/1",
+      "engine": "sglang",
+      "versions": [
+        "0.5.22",
+        "0.5.23"
+      ],
+      "features": [
+        "engine_callback_cohort",
+        "sglang-engine-callback-metadata/1"
+      ],
+      "pin_status": "candidate_tag_source",
+      "qualification": "2026-12-18 사용자 결정 3단계: 일괄 실측 기본 대상에 기동 명령을 바꾸지 않고 센서 체인의 engine_callbacks 부분으로 붙이는 SGLang 엔진 callback 관측(REQ-17·REQ-18). 판본 행(sglang_callback_release_rows.json)의 고정값으로 mem_cache.common.match_kv_cache, ReqToTokenPool.alloc·free, ScheduleBatch.prepare_for_extend를 감싸고, 기록은 vLLM callback 봉투(세션 키 HMAC 요청 지문)로 남긴 뒤 엔진 중립 행(prefix_lookup·slot_assign·slot_release·sampler_state)으로 바꿔 읽는다. 요청 표식은 본문 rid, 요청별 제한은 logit_bias다. native_lifecycle 기능은 주지 않는다(engine_callback_cohort만). 0.5.23 행은 관측 함수 단위로 0.5.22와 대조했다. 태그 소스 후보이고 GPU 실측·생산자 등록은 하지 않았다. 근거 docs/dev-1/sglang-engine-observation.md 7절."
+    },
+    {
       "id": "sglang-stock-campaign-http/1",
       "engine": "sglang",
       "versions": [

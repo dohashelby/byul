@@ -5,11 +5,12 @@ step runs with `--pair 0.5.22,0.5.23 --engine sglang`:
 
 - 43 single-L4 checks, SGLang 0.5.22 (baseline) and 0.5.23 (candidate) environments with the pinned images
   of `adapters/assets/sglang_release_profiles.json`, stock `lab: false` targets carrying only the release
-  rows' lifecycle overlay (2026-12-18: the sensor chain's lifecycle part, environment and mounts, no argument;
-  no callback or profiler part), declared by the front step's own `attach_sensors` on its own render;
+  rows' lifecycle and engine-callback overlays (2026-12-18: the sensor chain's lifecycle and `engine_callbacks`
+  parts, environment and mounts, no argument; no profiler part), declared by the front step's own `attach_sensors`
+  on its own render;
 - the front step's own assembly (`campaign_update.campaign_configuration`) with the stock-only states (the
-  overlay's `/2` lifecycle prepared for LIF-10, LIF-12 and REQ-12 only, no callback session), the OBS-11 record session and REQ-13
-  route target and roles;
+  overlay's `/2` lifecycle prepared for LIF-10, LIF-12 and REQ-12 only; the release-row callback session and its
+  case manifests for REQ-17 and REQ-18 only), the OBS-11 record session and REQ-13 route target and roles;
   the supply window on for exactly the checks the release rows name (`stock_campaign.supply_window`,
   2026-12-15 user decision; `campaign_update.campaign_window_checks`), role files named and the role producer
   present as the front step does; those checks are dispatched inside the per-version window after the front
@@ -37,8 +38,8 @@ import pytest
 
 from guard import application
 from guard.adapters.engine_provider import get_provider
-from guard.adapters.sglang_release_profiles import lifecycle_overlay, release_profile
-from guard.collectors import lifecycle
+from guard.adapters.sglang_release_profiles import callback_overlay, lifecycle_overlay, release_profile
+from guard.collectors import engine_callbacks, lifecycle
 from guard.core import run
 from guard.core.execution_recipe import bind_recipe
 from guard.core.select import select
@@ -131,10 +132,11 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F
                                                        host / "model", approved_template=True, request_logging=True,
                                                        responses_store=True)
         stock_pod = {"spec": deepcopy(deployment["spec"]["template"]["spec"])}
-        # The release rows' lifecycle overlay (2026-12-18), attached exactly as `attach_stock_lifecycle` does.
+        # The release rows' lifecycle and callback overlays (2026-12-18), attached exactly as `attach_stock_lifecycle` does.
         hosts = {name: str(host / side / name) for name in
-                 ("sensor-chain", "lifecycle-assets", "lifecycle-data", "profiler-traces")}
-        front.attach_sensors(deployment, metadata, hosts, {"lifecycle": "0" * 64}, middleware=False)
+                 ("sensor-chain", "lifecycle-assets", "lifecycle-data", "profiler-traces", "engine-callbacks")}
+        front.attach_sensors(deployment, metadata, hosts, {"lifecycle": "0" * 64, "engine_callbacks": "1" * 64},
+                             middleware=False)
         assert metadata["sensor_overlay"]["args"] == [] and deployment["spec"]["template"]["spec"]["containers"][0][
             "args"] == metadata["launch"]["argv"]
         original = json.loads(paths[side]["target"].read_bytes())
@@ -151,14 +153,23 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F
     # The candidate target is published only after the baseline dispatch (`after_baseline`).
     target_paths["baseline"].write_bytes(canonical_json(targets["baseline"]))
     # Stock-only states (front step `prepare_stock_side`): the overlay's /2 lifecycle prepared of each release for
-    # the checks the rows name (LIF-10, LIF-12, REQ-12), no callback session.
+    # the checks the rows name (LIF-10, LIF-12, REQ-12), and the release-row callback session with its case manifests
+    # for the callback overlay's checks (REQ-17, REQ-18), bound to that version's ENV and target.
+    cases = front.callback_cases(tmp_path / "callback-cases")
     states = {}
-    for side in SIDES:
-        declared = lifecycle_overlay(VERSIONS[side])
-        assets = tmp_path / "front" / side / "lifecycle-prepared"
+    for side, env in zip(SIDES, envs, strict=True):
+        declared, callback = lifecycle_overlay(VERSIONS[side]), callback_overlay(VERSIONS[side])
+        folder = tmp_path / "front" / side
+        assets = folder / "lifecycle-prepared"
         assets.parent.mkdir(parents=True)
         lifecycle.prepare_assets(assets, REPOSITORY, profile=declared["profile"], release=VERSIONS[side])
-        states[side] = {"lifecycle_prepared": assets / "manifest.json", "lifecycle_checks": list(declared["checks"])}
+        callbacks = folder / "engine-callbacks"
+        session = engine_callbacks.prepare_assets(callbacks, profile=callback["profile"], release=VERSIONS[side])
+        front.callback_manifests(session, env, targets[side], cases, folder / "callback-manifests",
+                                 checks=callback["checks"])
+        states[side] = {"lifecycle_prepared": assets / "manifest.json", "lifecycle_checks": list(declared["checks"]),
+                        "callback_prepared": callbacks / "manifest.json", "callback_manifests": folder / "callback-manifests",
+                        "callback_checks": list(callback["checks"])}
     # Supply window (2026-12-15): the release rows' checks, planned as the front step plans them; the role
     # producer exists before guard starts and the role files are only named (published inside the window).
     window = [cid for cid in front.campaign_window_checks(front.stock_release_pair(stock, releases), "sglang")
@@ -298,6 +309,11 @@ def test_sglang_release_rows_declare_the_engine_record_absences_the_campaign_rel
             assert absence is not None and absence["cause"].startswith("SGLANG_")
         assert provider.engine_record_absence(version, "request_termination") is None
         assert provider.lifecycle_overlay(version)["checks"] == ["LIF-10", "LIF-12", "REQ-12"]
+        # REQ-17·18 read the callback overlay's engine records (2026-12-18); only REQ-19·20 stay declared absent.
+        assert provider.callback_overlay(version) == {"profile": "sglang-engine-callback-metadata/1",
+                                                      "checks": ["REQ-17", "REQ-18"]}
+        assert provider.engine_record_absence(version, "engine_sensor")["checks"] == ["REQ-19", "REQ-20"]
         assert provider.engine_record_absence(version, "direct_route") is None
     vllm = get_provider("vllm")
     assert all(vllm.engine_record_absence(v, "request_termination") is None for v in ("0.30.0", "0.31.0"))
+    assert all(vllm.callback_overlay(v) is None for v in ("0.30.0", "0.31.0"))

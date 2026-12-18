@@ -82,6 +82,15 @@ class EngineProvider:
         """
         return None
 
+    def callback_overlay(self, version):
+        """The release's stock engine-callback overlay {profile, checks}, or None (2026-12-18, step 3).
+
+        None (every vLLM release) keeps the campaign's own callback session and its callback checks. A dict names
+        the callback profile the front step attaches as the sensor chain's `engine_callbacks` part beside the
+        lifecycle overlay (no launch change) and the callback checks that read its records.
+        """
+        return None
+
     def serving_readiness_path(self, version):
         """HTTP path of the release's declared Kubernetes readiness probe, or None when undeclared.
 
@@ -498,6 +507,10 @@ class SglangProvider(EngineProvider):
     def lifecycle_overlay(self, version):
         from .sglang_release_profiles import lifecycle_overlay
         return lifecycle_overlay(version)
+
+    def callback_overlay(self, version):
+        from .sglang_release_profiles import callback_overlay
+        return callback_overlay(version)
 
     def stock_overlay_free(self, version, executor):
         # The row's stock-campaign admission boots the stock launch only, with no guard sensor or

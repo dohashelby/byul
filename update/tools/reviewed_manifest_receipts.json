@@ -1960,6 +1960,11 @@
       "manifest_sha256": "8c3b4c713cbf722747c63d813af772e44a9305b375281ca8388f53a77880ee1a",
       "reviewed_by": "Claude / 12-18 REQ-07 실행기 bytes 변경에 맞춘 REQ-13 helper 고정값 / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-17T18:17:28+00:00"
+    },
+    {
+      "manifest_sha256": "4634b52c6282b5e39a7180ff49b7e6cd5174aec9b934a414c34944be2cc087f2",
+      "reviewed_by": "Claude / 12-18 SGLang REQ-17·18 callback 관측(엔진 중립 cohort 행) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-18T04:06:03+00:00"
     }
   ]
 }

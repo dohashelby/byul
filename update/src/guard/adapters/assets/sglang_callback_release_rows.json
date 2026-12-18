@@ -1,0 +1,46 @@
+{
+  "schema": "guard-sglang-callback-release-rows/1",
+  "profile": "sglang-engine-callback-metadata/1",
+  "basis": "2026-12-18 사용자 결정(SGLang도 vLLM만큼 서빙 엔진 안 관측) 3단계: REQ-17·REQ-18 엔진 callback 관측. 판본마다 이미지 digest(commit)와 관측 모듈 소스 SHA-256, 감쌀 지점, 요청 표식 위치를 둔다. 소스 SHA-256은 sglang_lifecycle_release_rows.json의 같은 모듈 값과 같다(태그 baa9befa·297e54fd 소스). 두 행 모두 태그 소스 후보이고, 설치 bytes와 맞지 않는 모듈은 감싸지 않고 gap으로 남는다.",
+  "rows": [
+    {
+      "version": "0.5.22",
+      "commit": "5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e",
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "pin_status": "candidate_pin",
+      "source_sha256": {
+        "sglang.srt.mem_cache.common": "e8d3ff0a8a0357e04e048bd18bd56f109ac59d6e44b205d366d9c617b8effc7d",
+        "sglang.srt.mem_cache.memory_pool": "8251fab74646427510d9dc2a358668816c26c35d928c6817bf31fd6d7c8ed92c",
+        "sglang.srt.managers.schedule_batch": "c382bf0066d70e19b4b9e38c92ff0029d39996238f8f0685f4c1dadbfa4e8a96"
+      },
+      "targets": {
+        "sglang.srt.mem_cache.common": ["match_kv_cache"],
+        "sglang.srt.mem_cache.memory_pool": ["ReqToTokenPool.alloc", "ReqToTokenPool.free"],
+        "sglang.srt.managers.schedule_batch": ["ScheduleBatch.prepare_for_extend"]
+      },
+      "request_carrier": {"tag_body_field": "rid", "allowed_token_ids": {"field": "logit_bias", "bias": 100.0}},
+      "slot_unit": "kv_request_row",
+      "sampler_state_unit": "batch_build"
+    },
+    {
+      "version": "0.5.23",
+      "commit": "f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5",
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "pin_status": "candidate_pin",
+      "source_sha256": {
+        "sglang.srt.mem_cache.common": "59e2b5ce9902f7633bdcad54bd57e2e98d546b0c97cfc2e9de560c511e13ad81",
+        "sglang.srt.mem_cache.memory_pool": "e077773e25c02be4dc597741e5f987375a221e595bccf92997dea684d5445a26",
+        "sglang.srt.managers.schedule_batch": "0e66c8af3cd653e7db646f31c02219587afc6c617311b72c4e286307b97e68a7"
+      },
+      "targets": {
+        "sglang.srt.mem_cache.common": ["match_kv_cache"],
+        "sglang.srt.mem_cache.memory_pool": ["ReqToTokenPool.alloc", "ReqToTokenPool.free"],
+        "sglang.srt.managers.schedule_batch": ["ScheduleBatch.prepare_for_extend"]
+      },
+      "request_carrier": {"tag_body_field": "rid", "allowed_token_ids": {"field": "logit_bias", "bias": 100.0}},
+      "slot_unit": "kv_request_row",
+      "sampler_state_unit": "batch_build",
+      "function_review": "0.5.22(baa9befa) 대비 함수 단위 대조(2026-12-18): mem_cache.common.match_kv_cache 본문 같음(req.prefix_len·host_hit_length 기록 동일). ReqToTokenPool.alloc·free와 그 아래 alloc_rows·free_rows 본문 같음(free_slots 끝에서 꺼내고 끝에 되돌리는 LIFO, 새 행만 req.kv.req_pool_idx에 배정). ScheduleBatch.prepare_for_extend는 본문이 다르다: encoder SWA 재생 검증 조건(CUDA 이미지 멀티모달 허용), resets_swa_window(r), mamba track 위치의 device gather, dLLM new_cached 하한, pinned extend logprob token. RETURN에서 읽는 필드는 같다: self.reqs, req.rid, req.kv.req_pool_idx(ReqKvInfo slots, 새 필드는 mamba 두 개뿐), req.sampling_params.logit_bias(SamplingParams 필드 같음), self.sampling_info.logit_bias(sampling_batch_info.py 파일 전체 같음, SamplingBatchInfo.from_schedule_batch가 매 prefill 배치에서 요청별 logit_bias로 다시 만든다)."
+    }
+  ]
+}

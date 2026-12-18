@@ -47,7 +47,7 @@ SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측에서 vLLM과 같은 수준�
 |---|---|---|
 | 1 | LIF-10, LIF-12, REQ-12(HIGH) | 요청 수명: ASGI 접수·연결 종료, tokenizer 상태, scheduler 상태, KV 해제, GPU fence, 출력 전달(구현됨, 6절) |
 | 2 | LIF-07, LIF-14 | 초기화·profiler 사건(확장 패키지 `native_b`·`native_c` 관측 지점) |
-| 3 | REQ-17, REQ-18 | 엔진 callback: prefix cache 일치·slot 재사용 |
+| 3 | REQ-17, REQ-18 | 엔진 callback: prefix cache 일치·slot 재사용(구현됨, 7절) |
 | 4 | REQ-07, OBS-09 | 실제 소비한 prompt token 수, 요청 로그 신원 |
 
 - 생산자 등록이 필요한 REQ-08·09·10·19·20은 vLLM도 아직 검증 PASS가 아니라서 위 단계 뒤에 본다.
@@ -78,3 +78,37 @@ SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측에서 vLLM과 같은 수준�
   - ASGI 문맥 안의 호출마다 출력 하나당 `SG_DELIVERY` 행을 남긴다. 행에는 출력의 원래 요청 ID 해시, 받는 호출 해시, 종료 종류만 들어 있다.
   - A 출력이 B 호출로 들어가면 위반(`LATE_A_OUTPUT_DELIVERED_TO_B`)이다.
   - A·B 각자의 출력이 자기 호출에서 관측되고 A 출력이 다른 호출로 가지 않았으면 수신자 검증이 된다.
+
+## 7. REQ-17·REQ-18 엔진 callback 관측(3단계, 2026-12-18)
+
+- **붙이는 방식:** 판본 행의 `stock_campaign.callback_overlay`(`sglang-engine-callback-metadata/1`, 점검 REQ-17·REQ-18)가 있으면 앞단은 lifecycle 부분 옆에 센서 체인의 `engine_callbacks` 부분을 더한다.
+  - 더하는 것은 callback mount와 `PYTHONPATH`의 callback 패키지 경로뿐이다. 기동 인자는 그대로다.
+  - 기록은 vLLM callback 센서와 같은 봉투다. 세션 데이터 폴더의 `callbacks-<pid>.jsonl`에 남고, 요청 ID는 세션 키 HMAC 지문으로만 남는다. 그래서 callback page reader, 시험 창(`window`), 세션 비밀, LIF-01·SUP-04의 overlay 판정은 바꾸지 않는다.
+  - /2 lifecycle과 callback Finder는 체인이 합성하지 않는다. callback Finder는 lifecycle 오버레이의 ASGI hook처럼 다음 finder(lifecycle checked loader가 먼저)에 spec을 묻고, 그 loader가 모듈을 실행한 뒤에 감싼다. lifecycle이 보는 모듈(`release_kv_cache`, `filter_batch`)을 가져가지 않는다.
+- **관측 지점**(판본 행 `adapters/assets/sglang_callback_release_rows.json`, 소스 SHA-256은 lifecycle 판본 행과 같은 값):
+
+| 지점 | 읽는 값 | 남기는 행 |
+|---|---|---|
+| `mem_cache.common.match_kv_cache` | `req.prefix_len`(장치 prefix token 수), `req.cache_salt` 지문 | RETURN |
+| `ReqToTokenPool.alloc` | 호출 전후 `req.kv.req_pool_idx`, 요청 자신의 `sampling_params.logit_bias` | RETURN |
+| `ReqToTokenPool.free` | 돌려주는 `req_pool_idx` | CALL |
+| `ScheduleBatch.prepare_for_extend` | 배치 요청·자리·제한, `sampling_info.logit_bias`가 있는지(참고값) | RETURN |
+
+- `match_kv_cache`는 모듈 함수라 `mem_cache.common`이 실행된 직후 그 모듈 이름 공간에서 바꾼다. `schedule_policy`·`schedule_batch`가 이름으로 가져가기 전이다.
+- 한 번 읽을 수 있는 행이 4096개라서 `free`를 뺀 지점의 CALL 행은 남기지 않는다. RAISE 행은 항상 남긴다.
+- property와 getter는 실행하지 않는다. `ReqKvInfo`(slots dataclass)와 `SamplingParams`(msgspec)는 member descriptor로 읽는다. 프롬프트·토큰·출력·bias 값은 읽지 않는다.
+- **요청 표식:** SGLang OpenAI 경로는 `X-Request-Id`를 엔진 요청 ID로 쓰지 않는다. 그래서 cohort 요청 본문의 `rid`에 `byul-cb-<32 hex>` 표식을 넣고, `X-Request-Id`도 그대로 보낸다. 본문 필드 이름은 판본 행의 `request_carrier`가 정하고 준비 manifest에 실린다. vLLM 요청 본문은 바뀌지 않는다.
+- **요청별 제한:** REQ-18 제한 요청 R의 `allowed_token_ids`는 SGLang의 요청별 제한인 `logit_bias`(token ID마다 +100.0)로 보낸다.
+  - 이것은 강한 bias이고, 허용 목록 밖 token을 막는 hard mask가 아니다.
+  - REQ-18은 R 자신의 출력을 비교하지 않는다. 재사용 요청 B의 출력과 단독 대조만 비교한다.
+- **자리 의미:** `slot_unit`은 `kv_request_row`이다. 요청이 받는 request-to-token pool 행(`req_pool_idx`)이고, 빈 행 목록 끝에서 꺼내고 끝에 되돌린다(LIFO). 그래서 R이 돌려준 행을 다음 요청 B가 받는다.
+- **sampler 상태 의미:** `sampler_state_unit`은 `batch_build`이다. SGLang은 prefill 배치마다 그 배치 요청들의 `logit_bias`로 sampler 상태(배치 bias tensor)를 다시 만든다. 상태는 자리별이 아니라 배치 전체 값이라서 `prepare_for_extend` RETURN에서 B 배치의 값을 본다. decode 단계의 병합 상태는 관측하지 않는다.
+- **엔진 중립 변환:** `adapters/sglang_engine_callback_rows.py`가 자격을 갖춘 원시 행을 `guard-engine-callback-neutral/1` 행으로 바꾼다. 판정 쪽 투영은 원시 행을 직접 읽지 않는다.
+  - `prefix_lookup`: 요청 지문, 적중 token 수, salt 지문. REQ-17 시간 대조가 vLLM `computed_rows`와 같은 모양으로 읽는다(`neutral_computed_rows`).
+  - `slot_assign`(새 행만)·`slot_release`·`sampler_state`: REQ-18이 `project_neutral_slot`으로 읽는다.
+- **REQ-18 판정 입력(`project_neutral_slot`):** `project_slot`과 같은 질문과 미충족 코드를 쓴다.
+  - `slot_reused`: R과 B가 같은 프로세스에서 각각 새 행을 받았고, B가 R 뒤이며 행 번호가 같고, R 자신이 제한 요청인 경우다.
+  - 오래된 제한: B 배치의 bias가 쓰이는데 B와 배치의 다른 요청이 모두 제한이 없으면 오래된 제한이다. 다른 요청 중 제한 요청이 있으면 판단하지 않는다(`sampler_state_restriction_undecided`).
+  - 위반: 재사용 행에서 B 출력이 결정적인 단독 대조와 다르거나, 재사용 행에 오래된 제한이 있으면 위반이다.
+- **실행기 경계:** SGLang 준비 세션은 `engine_callback_cohort` 기능을 요구하고 REQ-17·REQ-18만 받는다. 다른 callback 점검에 쓰면 `ENGINE_SENSOR_CALLBACK_CHECK_UNSUPPORTED`로 멈춘다. SGLang에는 `native_lifecycle` 기능을 주지 않는다. REQ-19·REQ-20은 그대로 엔진 기록 미시도(`SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT`)다.
+- 두 행 모두 태그 소스 후보이고 GPU 실측 전이다. 설치 bytes가 행과 다르면 감싸지 않고 gap 행만 남는다.

@@ -1,9 +1,11 @@
 """REQ-17·18·19·20 on the one-boot SGLang 0.5.22→0.5.23 stock campaign (2026-12-13 instruction: NOT_RUN·ABORTED 0).
 
-SGLang releases declare their engine callback records absent (`SglangProvider.engine_record_absence`), so
-REQ-17 and REQ-18 run their own normal HTTP requests through reviewed entries, REQ-19 keeps its normal entry
-and REQ-20 binds the owned boot prefix and sends same-shape API requests. Every challenge step stays not
-attempted with the declared cause. vLLM declares nothing and keeps its callback path and its outputs.
+SGLang releases declare the REQ-19 and REQ-20 engine records absent (`SglangProvider.engine_record_absence`):
+REQ-19 keeps its normal entry and REQ-20 binds the owned boot prefix and sends same-shape API requests. Every
+challenge step stays not attempted with the declared cause. Since 2026-12-18 (step 3 of the user decision) the
+rows' `callback_overlay` reads the REQ-17 and REQ-18 engine callback records, so those two take the callback path;
+their reviewed HTTP-only absence entries stay for a release that declares them (the `absence_declared` fixture
+restores the 2026-12-13 declaration). vLLM declares nothing and keeps its callback path and its outputs.
 
 EXAMPLE targets, a local HTTP server and the fixture kubectl runners only; no engine runs.
 """
@@ -134,20 +136,39 @@ def _declared_cause_only(draft, check_id):
     assert observed == {"engine_sensor_violation": (None, False), "engine_sensor_full_scope": (False, True)}
 
 
+@pytest.fixture
+def absence_declared(monkeypatch):
+    """The 2026-12-13 rows again for REQ-17·18: no callback overlay, their engine records declared absent (branch coverage)."""
+    from guard.adapters import sglang_release_profiles as rows
+    original = rows.stock_campaign
+
+    def declared(version):
+        admission = deepcopy(original(version))
+        if admission is not None:
+            admission.pop("callback_overlay", None)
+            admission["engine_records"]["engine_sensor"]["checks"] = list(SENSOR_CHECKS)
+        return admission
+    monkeypatch.setattr(rows, "stock_campaign", declared)
+
+
 @pytest.mark.parametrize("version", SGLANG)
-def test_sglang_release_declares_its_engine_callback_records_absent_and_vllm_declares_nothing(version):
-    absence = get_provider("sglang").engine_record_absence(version, "engine_sensor")
-    assert absence["cause"] == CAUSE and set(SENSOR_CHECKS) <= set(absence["checks"])
+def test_sglang_release_declares_its_kernel_and_graph_records_absent_and_reads_req17_req18(version):
+    provider = get_provider("sglang")
+    absence = provider.engine_record_absence(version, "engine_sensor")
+    assert absence["cause"] == CAUSE and absence["checks"] == ["REQ-19", "REQ-20"]
+    # REQ-17 and REQ-18 read the callback overlay's engine records (2026-12-18): nothing is declared absent for them.
+    assert provider.callback_overlay(version) == {"profile": "sglang-engine-callback-metadata/1", "checks": ["REQ-17", "REQ-18"]}
     for check_id in SENSOR_CHECKS:
         env = environment(engine={"name": "sglang", "version": version}, model={"id": "m", "revision": "r"})
-        assert engine_record_absence.declared(env, check_id)["cause"] == CAUSE
+        found = engine_record_absence.declared(env, check_id)
+        assert (found is None) if check_id in ("REQ-17", "REQ-18") else (found["cause"] == CAUSE)
         vllm = environment(engine={"name": "vllm", "version": "0.31.0"}, model={"id": "m", "revision": "r"})
         assert engine_record_absence.declared(vllm, check_id) is None
         assert graph.declared_source_absence(vllm) is None
     # An unknown release or engine declares nothing either.
     assert engine_record_absence.declared(
-        environment(engine={"name": "sglang", "version": "0.0.1"}, model={"id": "m", "revision": "r"}), "REQ-17") is None
-    assert engine_record_absence.declared(environment(), "REQ-17") is None
+        environment(engine={"name": "sglang", "version": "0.0.1"}, model={"id": "m", "revision": "r"}), "REQ-19") is None
+    assert engine_record_absence.declared(environment(), "REQ-19") is None
 
 
 def _pair(engine, releases):
@@ -159,6 +180,22 @@ def _scopes(config):
     return bounded_metadata_scopes([for_side(config, side) for side in SIDES], PACK, frozenset(SENSOR_CHECKS))
 
 
+def test_the_rows_callback_overlay_keeps_req17_req18_on_the_callback_path():
+    """With the 2026-12-18 rows no REQ-17·18 absence entry is written: their callback inputs are asked for, as on vLLM."""
+    envs = _pair("sglang", SGLANG)
+    config = campaign.build(PACK, envs, SENSOR_CHECKS, TARGETS)
+    assert config["executors"] == {"engine_sensor": "kubernetes"}
+    assert config["check_config"] == {"REQ-19": {NORMAL_KERNEL_SHAPE_OPTION: True},
+                                      "REQ-20": {NORMAL_GRAPH_CAPTURE_OPTION: True}}
+    assert campaign.absence_entry_checks(config) == frozenset()
+    assert campaign.engine_record_absence_dispatch(envs, SENSOR_CHECKS) == {
+        cid: {"entry": False, "sides": {"baseline": None, "candidate": None}} for cid in ("REQ-17", "REQ-18")}
+    declarations = campaign.operator_declarations(PACK, config)
+    for cid in ("REQ-17", "REQ-18"):
+        assert {"manifest", "prepared"} <= set(declarations[cid]["executor_files"])
+
+
+@pytest.mark.usefixtures("absence_declared")
 def test_campaign_selects_the_absence_entries_only_when_both_sides_declare_them():
     envs = _pair("sglang", SGLANG)
     config = campaign.build(PACK, envs, SENSOR_CHECKS, TARGETS)
@@ -197,6 +234,7 @@ def test_campaign_selects_the_absence_entries_only_when_both_sides_declare_them(
     assert "REQ-17" not in campaign.build(PACK, mixed, SENSOR_CHECKS, TARGETS)["check_config"]
 
 
+@pytest.mark.usefixtures("absence_declared")
 def test_absence_entry_scope_refuses_callback_files_other_placements_and_one_sided_entries():
     config = campaign.build(PACK, _pair("sglang", SGLANG), SENSOR_CHECKS, TARGETS)
     callback_files = deepcopy(config)
@@ -219,6 +257,7 @@ def test_absence_entry_scope_refuses_callback_files_other_placements_and_one_sid
         _scopes(one_side)
 
 
+@pytest.mark.usefixtures("absence_declared")
 def test_absence_entries_are_their_own_reviewed_executors_and_vllm_keeps_the_sensor_executor():
     from guard.core.reviewed_normal_dispatch import eligible, required_input_gap, uses_reviewed_entry
 
@@ -255,6 +294,7 @@ def test_absence_entries_are_their_own_reviewed_executors_and_vllm_keeps_the_sen
     assert isinstance(legacy, EngineSensorExecutor)
 
 
+@pytest.mark.usefixtures("absence_declared")
 def test_absence_entries_bind_only_the_owned_target(tmp_path):
     env = environment(engine={"name": "sglang", "version": SGLANG[0]}, model={"id": "m", "revision": "r"})
     path = tmp_path / "target.json"
@@ -287,6 +327,7 @@ def test_absence_entries_bind_only_the_owned_target(tmp_path):
     assert values == REQ17_VALUES
 
 
+@pytest.mark.usefixtures("absence_declared")
 def test_scoped_target_pin_admits_the_absence_entries_only_where_declared(tmp_path):
     from guard import application
 
@@ -302,6 +343,7 @@ def test_scoped_target_pin_admits_the_absence_entries_only_where_declared(tmp_pa
 
 
 @pytest.mark.parametrize("version", SGLANG)
+@pytest.mark.usefixtures("absence_declared")
 def test_req17_sends_its_public_prefix_requests_and_attempts_no_challenge(tmp_path, version):
     requests = []
     draft, summary, raw = _run(tmp_path, prefix_timing.KubernetesNormalPrefixTimingExecutor, NORMAL_PREFIX_TIMING_OPTION,
@@ -339,6 +381,7 @@ def test_req17_sends_its_public_prefix_requests_and_attempts_no_challenge(tmp_pa
 
 
 @pytest.mark.parametrize("version", SGLANG)
+@pytest.mark.usefixtures("absence_declared")
 def test_req18_sends_two_standalone_limits_and_attempts_no_challenge(tmp_path, version):
     requests = []
     draft, summary, raw = _run(tmp_path, standalone.KubernetesNormalStandaloneLimitsExecutor,
@@ -373,6 +416,7 @@ def test_req18_sends_two_standalone_limits_and_attempts_no_challenge(tmp_path, v
 ])
 @pytest.mark.parametrize("fault", ["vllm-release", "foreign-check", "callback-file", "false-option", "policy-values",
                                    "lab-target", "unbound", "short-window"])
+@pytest.mark.usefixtures("absence_declared")
 def test_absence_entries_refuse_before_any_request(tmp_path, executor_type, option, check_id, error, fault):
     changes = {"lab": True} if fault == "lab-target" else {}
     if fault == "short-window":

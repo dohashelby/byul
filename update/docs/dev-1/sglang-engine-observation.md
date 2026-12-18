@@ -48,7 +48,7 @@ SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측에서 vLLM과 같은 수준�
 | 1 | LIF-10, LIF-12, REQ-12(HIGH) | 요청 수명: ASGI 접수·연결 종료, tokenizer 상태, scheduler 상태, KV 해제, GPU fence, 출력 전달(구현됨, 6절) |
 | 2 | LIF-07, LIF-14 | 초기화·profiler 사건(확장 패키지 `native_b`·`native_c` 관측 지점) |
 | 3 | REQ-17, REQ-18 | 엔진 callback: prefix cache 일치·slot 재사용(구현됨, 7절) |
-| 4 | REQ-07, OBS-09 | 실제 소비한 prompt token 수, 요청 로그 신원 |
+| 4 | REQ-07, OBS-09 | 실제 소비한 prompt token 수, 요청 로그 신원(OBS-09 계약·수집 구현됨, 8절) |
 
 - 생산자 등록이 필요한 REQ-08·09·10·19·20은 vLLM도 아직 검증 PASS가 아니라서 위 단계 뒤에 본다.
 - 판정 규칙(binary-v3)은 바꾸지 않는다. 엔진 원시 행은 판정이 직접 읽지 않고, vLLM과 같은 엔진 중립 관측 형식으로 변환한다.
@@ -112,3 +112,23 @@ SGLang 0.5.22→0.5.23 한 번 기동 일괄 실측에서 vLLM과 같은 수준�
   - 위반: 재사용 행에서 B 출력이 결정적인 단독 대조와 다르거나, 재사용 행에 오래된 제한이 있으면 위반이다.
 - **실행기 경계:** SGLang 준비 세션은 `engine_callback_cohort` 기능을 요구하고 REQ-17·REQ-18만 받는다. 다른 callback 점검에 쓰면 `ENGINE_SENSOR_CALLBACK_CHECK_UNSUPPORTED`로 멈춘다. SGLang에는 `native_lifecycle` 기능을 주지 않는다. REQ-19·REQ-20은 그대로 엔진 기록 미시도(`SGLANG_ENGINE_CALLBACK_OBSERVER_ABSENT`)다.
 - 두 행 모두 태그 소스 후보이고 GPU 실측 전이다. 설치 bytes가 행과 다르면 감싸지 않고 gap 행만 남는다.
+
+## 8. OBS-09 요청 로그 계약(4단계, 2026-12-18 사용자 결정 "SGLang 새 정책")
+
+- **왜 따로 두나:** SGLang 요청 로그에는 vLLM 기준 정책이 신뢰 필드로 요구하는 process·level·source가 없다. 그래서 SGLang 요청 로그가 실제로 쓰는 형식으로 판본 로그 계약과 OBS-09 정책 값을 따로 둔다. vLLM 계약·정책은 그대로다.
+- **로그 사실**(0.5.22 baa9befa·0.5.23 297e54fd 태그 소스, 검토 기록 `adapters/assets/sglang_obs09_native_log_review.json`):
+  - 요청 로그 기록기(`utils/log_utils.py`)는 `[%(asctime)s] %(message)s`(초 단위 시각) 형식으로 stdout에 쓰고 root logger로 넘기지 않는다. 두 판본 bytes가 같다.
+  - 판본 행의 기동 인자 `--log-requests --log-requests-level 2`에서 요청 하나는 `Receive OpenAI: obj={...}`, `Receive: obj=GenerateReqInput(rid=<repr>, ...)`, `Finish: obj=..., out={...}` 세 줄을 남긴다. 시험 사건은 `Receive` 한 줄뿐이다.
+  - `GenerateReqInput`은 첫 필드가 `rid`인 dataclass다. `rid`는 Python `repr`로 찍혀 CR·LF가 `\r`·`\n`으로 바뀐다. 그래서 줄바꿈 시험 ID도 한 물리 줄로 남고, 기대 사건 머리는 호스트가 같은 `repr`로 계산한다.
+  - 완성 요청의 본문 `rid`가 엔진 요청 ID이고, 응답 ID는 그 값 그대로다(`cmpl-` 접두 없음). 두 판본의 차이는 watermark 비밀 가리기 방식뿐이며 `rid` 표시에는 영향이 없다.
+  - 일반 엔진 로그는 stderr에 `[시각 TP0] ...` 꼴로, uvicorn 접근 로그는 stdout에 쓴다. `kubectl logs`는 두 흐름을 합쳐 준다.
+- **계약 행:** `adapters/assets/sglang_native_log_contract_rows.json`(판본마다 한 행, 읽기는 `adapters/sglang_native_log_rows.py`).
+  - 수집기 `guard-sglang-request-log-v1`, 신뢰 필드 timestamp·event, 문법 `bracketed-asctime/1`, Kubernetes 원천 `kubernetes-cri-time-v1`이다.
+  - 기동 조건은 `--log-requests`와 `--log-requests-level 2` 각 한 번이다. `--log-requests`로 시작하는 다른 인자(`=` 표기, `--log-requests-format`·`--log-requests-target` 포함)와 `--config`는 거부한다. `SGLANG_LOGGING_CONFIG_PATH`·`SGLANG_LOG_REQUEST_HEADERS`는 비어 있어야 한다.
+  - 행은 검토 기록 해시, 계약 해시, 판본 행의 이미지·소스 commit·`launch.request_logging`과 모두 맞을 때만 쓴다. 정확한 (이미지, 판본)에만 깊은 사본을 준다.
+- **실행기:** 계약이 고르는 수집 프로파일(`adapters/native_log_profiles.py`)을 읽는다. 실행기는 엔진 이름을 비교하지 않는다.
+  - 요청은 본문 `rid`에 시험 ID를 넣는다. 전송(`runtime/kubernetes_log_integrity_http.py`)은 이 표식을 한 번 선언받아 기존 OBS-09 검사에 넘긴다. 선언할 수 없으면 신원 미확인으로 남고 요청을 보내지 않는다.
+  - 로그는 CRI 줄과 그 시각만 읽는다(attach 정렬 없음). 괄호 시각 줄은 사건이고, 사건 머리가 표에 없으면 `other`다. CR로 끝나는 줄, 괄호로 시작하지만 문법이 맞지 않는 줄, 시험 ID 조각이 든 다른 줄은 gap이다. 그 밖의 줄(접근 로그 등)은 세기만 한다.
+  - 같은 시험 ID의 `Receive`가 둘이면 위반, 없으면 gap이다. 저장 투영은 `guard-log-integrity-capture/4`이고 원문 메시지·요청 ID는 남기지 않는다.
+- **정책:** VE-NURI 9번째 개정(`docs/dev-1/mvp-enterprise-policy-20261218.json`)이 OBS-09 세 키를 `engine: "sglang"` 범위로만 둔다. 캠페인은 `--engine sglang`일 때 이 값을 쓰고, vLLM 쌍 정책은 그대로다.
+- **한계:** 팩 OBS-09 PASS 규칙은 신뢰 필드가 [process, level, source]인지도 본다. 그래서 SGLang은 위반이 없으면 사유 태그가 붙은 PASS까지 간다. 규칙 변경은 별도 사용자 결정과 팩 개정이 필요하다. 고정값은 태그 소스 후보이고 GPU 실측 전이다. 요청 로그(level 2)에는 고정된 시험 프롬프트가 찍히지만, 저장하는 것은 판정 표식 투영과 해시뿐이다.

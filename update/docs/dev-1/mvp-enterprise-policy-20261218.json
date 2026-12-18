@@ -1,0 +1,65 @@
+{
+  "schema": "byul-owned-mvp-policy-amendment/1",
+  "id": "POLICY-MVP-VE-NURI-20261218-V9",
+  "status": "CONFIRMED",
+  "authority": {
+    "decided_by": "user",
+    "instruction": "SGLang 새 정책 (SGLang OBS-09는 SGLang 요청 로그가 실제로 쓰는 필드로 자체 로그 계약과 OBS-09 정책 값을 두고, vLLM 정책·계약은 그대로 둔다)",
+    "decision_record": "update/DECISIONS.md 2026-12-18 \"SGLang도 vLLM만큼 서빙 엔진 안을 관측한다\"의 OBS-09 SGLang 정책 항목",
+    "recorded_by": "Claude",
+    "decided_at": "2026-12-18T00:00:00Z",
+    "decided_at_precision": "date"
+  },
+  "scope": "가공 시험 기업 VE-NURI(가공 회사·시험용)의 9번째 개정이다(사용자 결정 2026-12-18 \"SGLang 새 정책\"). 실제 고객의 결정이 아니다. SGLang 요청 로그에는 vLLM 기준 정책이 신뢰 필드로 요구하는 process·level·source가 없다. 그래서 SGLang 0.5.22·0.5.23의 OBS-09만 SGLang 요청 로그 기준 수집기(guard-sglang-request-log-v1)와 그 로그가 실제로 쓰는 신뢰 필드(시각, 엔진이 쓴 사건 머리)로 정책 값을 둔다. 이 개정의 결정은 모두 engine=\"sglang\"으로 범위가 묶여 SGLang 일괄 실측(--engine sglang)에만 적용된다. vLLM 쌍의 OBS-09 값(guard-vllm-native-info-v1, process·level·source)은 바뀌지 않는다. 20261116→20261118→20261130→20261202→20261204→20261204b→20261211→20261213 결정 연쇄를 같은 팩(PACK-BASELINE@41)에서 잇는다.",
+  "base_document": {
+    "path": "docs/dev-1/mvp-enterprise-policy-20261213.json",
+    "id": "POLICY-MVP-VE-NURI-20261213-V8",
+    "file_sha256": "35e272a148e32d9ae9ef655d7e080a6af989e922ab81ae0e510719c3884aca1b"
+  },
+  "pack_ref": {
+    "kind": "PACK",
+    "id": "PACK-BASELINE",
+    "revision": 41,
+    "sha256": "e10944da59b70c5b2e92e7484597633ce40b0f394e02454f63c1f97ec54cc68e"
+  },
+  "inheritance": "앞선 연쇄의 확정값·runtime 결합 규칙·VE-NURI 결정을 모두 유지한다. 아래 decisions는 OBS-09의 collector_profile·required_trusted_fields·client_request_id_trust 세 키를 engine=\"sglang\" 범위로만 둔다. 엔진 범위가 없는 이전 값은 vLLM(엔진 미지정 정책)에 그대로 쓰이고, SGLang 정책에서는 같은 키를 이 값이 대신한다. 팩 OBS-09 판정 규칙(log_trusted_fields eq [process, level, source])은 바꾸지 않았다.",
+  "runtime_identity_fabricated": false,
+  "observed_values_used_to_relax_policy": false,
+  "source_projection_registered": false,
+  "engine_executed": false,
+  "decisions": [
+    {
+      "check_id": "OBS-09",
+      "engine": "sglang",
+      "key": "collector_profile",
+      "type": "str",
+      "required": true,
+      "value": "guard-sglang-request-log-v1",
+      "decision_state": "USER_DECIDED_VIRTUAL_ENTERPRISE_RELEASE_SCENARIO",
+      "basis": "SGLang 판본 로그 계약(update/src/guard/adapters/assets/sglang_native_log_contract_rows.json, 0.5.22·0.5.23 행 contract.collector_profile)의 기준 수집기다. 요청 로그 기록기(utils/log_utils.py)가 쓰는 \"[시각] 메시지\" 한 줄 형식을 읽는다. 실측 관측값을 옮긴 값이 아니다."
+    },
+    {
+      "check_id": "OBS-09",
+      "engine": "sglang",
+      "key": "required_trusted_fields",
+      "type": "list[str]",
+      "required": true,
+      "value": [
+        "timestamp",
+        "event"
+      ],
+      "decision_state": "USER_DECIDED_VIRTUAL_ENTERPRISE_RELEASE_SCENARIO",
+      "basis": "SGLang 요청 로그가 요청 내용과 별도로 엔진 쪽에서 쓰는 필드다. timestamp는 formatter의 asctime, event는 엔진이 메시지 앞에 쓰는 사건 머리(Receive·Finish 등)다. 요청 ID·소비 token 수는 요청 데이터와 같은 메시지 안에 있어 신뢰 필드로 두지 않는다. 한계: 팩 OBS-09 규칙은 log_trusted_fields가 [process, level, source]인지도 보므로 SGLang은 이 값으로도 사유 태그가 붙은 PASS까지만 간다(규칙 변경은 별도 사용자 결정과 팩 개정이 필요하다)."
+    },
+    {
+      "check_id": "OBS-09",
+      "engine": "sglang",
+      "key": "client_request_id_trust",
+      "type": "str",
+      "required": true,
+      "value": "untrusted_correlation",
+      "decision_state": "USER_DECIDED_VIRTUAL_ENTERPRISE_RELEASE_SCENARIO",
+      "basis": "vLLM과 같은 의미다. 요청 본문 rid는 연결용 비신뢰 값이며 신원으로 쓰지 않는다. SGLang 계약의 external_request_id_trust와 같다."
+    }
+  ]
+}

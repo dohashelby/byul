@@ -23,7 +23,13 @@
   - SGLang이 실제로 남기는 필드(시각, 요청 ID, 소비 token 수)를 기준으로 SGLang 로그 계약(adapter 데이터)과 SGLang용 OBS-09 정책 값을 새로 둔다.
   - vLLM 정책·계약은 그대로 둔다.
   - VE-NURI 정책 개정이 필요하다.
+  - **만든 것:**
+    - 판본 로그 계약 행 `adapters/assets/sglang_native_log_contract_rows.json`(0.5.22·0.5.23, 검토 기록 `sglang_obs09_native_log_review.json`, 태그 소스 후보 고정값). 수집기는 `guard-sglang-request-log-v1`, 신뢰 필드는 timestamp·event, 시험 사건은 `Receive: obj=GenerateReqInput(rid=<repr>, ...)` 한 줄, 요청 표식은 본문 `rid`, 응답 ID는 rid 그대로다.
+    - OBS-09 실행기는 계약이 고르는 수집 프로파일(`adapters/native_log_profiles.py`)을 읽는다. vLLM 계약은 기존 상수 그대로의 vLLM 프로파일을 고른다. SGLang은 CRI 줄만 읽고(attach 없음) 닫힌 `bracketed-asctime/1` 문법으로 파싱하며, 투영은 `guard-log-integrity-capture/4`로 남긴다.
+    - 전송은 `runtime/kubernetes_log_integrity_http.py`가 본문 표식(`rid`)을 한 번 선언받아 기존 검사에 넘긴다(`kubernetes_http.py`는 그대로).
+    - VE-NURI 9번째 개정 `docs/dev-1/mvp-enterprise-policy-20261218.json`: OBS-09 세 키를 `engine: "sglang"` 범위로만 둔다. 캠페인 정책은 `--engine` 값으로 엔진 범위 결정을 고른다. 수동 증거 상한에는 별도 계약 `sglang-request-log/1`을 더했다.
 - **유지:** 판정 규칙(binary-v3)은 바꾸지 않는다. 관측은 읽기만 하고 엔진 동작을 바꾸지 않는다. 원문·토큰은 기록하지 않고 요청 ID는 해시로만 남긴다.
+- **열린 질문(사용자 결정 필요):** 팩 OBS-09 PASS 규칙은 `log_trusted_fields`가 [process, level, source]인지 고정값으로 본다. SGLang은 위반이 없어도 이 조건 때문에 사유 태그가 붙은 PASS까지만 간다. 바꾸려면 사용자 결정과 팩 개정이 필요하다(이번에는 팩을 바꾸지 않았다).
 
 ## 2026-12-17 — SGLang 공급 기동 5개(SUP-05·09·10·11, LIF-01)도 공급 창 별도 소유 Pod로 연다
 

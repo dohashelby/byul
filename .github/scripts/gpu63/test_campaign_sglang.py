@@ -209,7 +209,12 @@ def test_the_sglang_render_is_the_row_stock_launch_with_the_row_additions(tmp_pa
     assert metadata["engine"] == "sglang" and metadata["release_launch"] == launch
     assert metadata["installed_package"] == row["installed_package"]
     assert metadata["cache_directories"] == launch["cache_directories"]
-    assert metadata["request_logging"] == {"schema": stock.REQUEST_LOGGING_SCHEMA, "profile": None,
+    # The release's reviewed request log contract (2026-12-18, "SGLang 새 정책") names the declaration's profile;
+    # its launch arguments and environment are the row's own.
+    contract = get_provider("sglang").evidence_contract("native_log_contract", release["image"], release["version"])
+    assert contract["profile"] == "sglang-request-log-text/1"
+    assert contract["launch"]["args"] == launch["request_logging"]["args"] and contract["environment"] == {}
+    assert metadata["request_logging"] == {"schema": stock.REQUEST_LOGGING_SCHEMA, "profile": contract["profile"],
                                            "args": launch["request_logging"]["args"], "environment": {}}
     assert metadata["responses_store"] == {"schema": stock.RESPONSES_STORE_SCHEMA, "args": ["--enable-response-store"],
                                            "environment": {}}
@@ -223,6 +228,18 @@ def test_the_sglang_render_is_the_row_stock_launch_with_the_row_additions(tmp_pa
     assert launch_record["chat_template"] == stock.approved_template_identity(metadata["chat_template"]) == _template_identity()
     assert get_provider("sglang").adapter().supports_template_profile(launch_record["chat_template"]) is True
     assert launch_record["argv"] == args and launch_record["request_logging"] == metadata["request_logging"]
+
+
+@pytest.mark.parametrize("side", ["baseline", "candidate"])
+def test_the_request_logging_profile_needs_the_exact_reviewed_contract_launch(side):
+    release = _releases()[side]
+    args = sglang_row(release["version"])["launch"]["request_logging"]["args"]
+    assert stock._release_log_contract_profile(release, args, {}) == "sglang-request-log-text/1"
+    for changed_args, environment in (([*args[:-1], "3"], {}), (args, {"SGLANG_LOG_MS": "1"}), ([args[0]], {})):
+        assert stock._release_log_contract_profile(release, changed_args, environment) is None
+    unreviewed = {**release, "image": "lmsysorg/sglang@sha256:" + "0" * 64}
+    assert stock._release_log_contract_profile(unreviewed, args, {}) is None
+    assert stock._release_log_contract_profile(None, args, {}) is None
 
 
 def _engine_pod(deployment):

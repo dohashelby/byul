@@ -560,6 +560,15 @@ class SglangProvider(EngineProvider):
         # answers None for `local_usage_profile` and `usage_report_source`.
         return super().evidence_contract(name, *args)
 
+    def reviewed_contract_row(self, name, *args):
+        # OBS-09 (2026-12-18 user decision "SGLang 새 정책"): the reviewed request log contract of the
+        # exact (image, version) release row (assets/sglang_native_log_contract_rows.json, review record
+        # assets/sglang_obs09_native_log_review.json). Every other contract name keeps the default None.
+        if name == "native_log_contract":
+            from .sglang_native_log_rows import reviewed_contract
+            return reviewed_contract(name, *args)
+        return super().reviewed_contract_row(name, *args)
+
 
 PROVIDERS = {
     'vllm': VllmProvider(),

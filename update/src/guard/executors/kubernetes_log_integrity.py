@@ -7,6 +7,8 @@
   그 CR이므로, 시험 동안 `kubectl attach --quiet`로 받은 원 stdout 바이트를 CRI 줄과 한 줄씩 맞춰 쓴다.
   attach 줄에서 끝 CR 하나를 뗀 값이 CRI 줄과 같고 그 위치가 한 곳뿐일 때만 CRI 시각 + attach 바이트로 잇는다.
   맞추지 못하면 CRI 줄만 두고 수집 불완전으로 남긴다(경계를 추정하지 않는다).
+  검토된 로그 계약이 CRI 줄만 읽는 source(`kubernetes-cri-time-v1`, 2026-12-18 SGLang 요청 로그: 사건이 한 줄을
+  넘지 않는다)를 고르면 attach를 열지 않고 CRI 줄과 그 시각만 쓴다.
 - OBS-11 상태 기록: 소유 probe Pod의 고정 위치 파일.
 """
 from __future__ import annotations
@@ -21,7 +23,10 @@ import time
 
 from guard.configuration import COLLECTION_STATUS_SNAPSHOT_OPTION
 from guard.models import DataOrigin, ExecStatus, ORIGIN_STRENGTH, canonical_json, sha256_hex, utcnow
-from guard.runtime.kubernetes_http import LOG_INTEGRITY_PROFILE, KubernetesBindingError, KubernetesHTTP
+from guard.adapters.native_log_profiles import CRI_SOURCE_PROFILE, VLLM as _VLLM_PROFILE, launch_controls_ok
+from guard.runtime.kubernetes_http import LOG_INTEGRITY_PROFILE, KubernetesBindingError
+# The legacy transport plus an optional declared body carrier (2026-12-18); kubernetes_http.py is unchanged.
+from guard.runtime.kubernetes_log_integrity_http import KubernetesLogIntegrityHTTP as KubernetesHTTP
 from . import kubernetes_normal_startup_load, log_collection_gap
 from .http_common import Ctx, request_model
 from .kubernetes_lifecycle_capture import KubernetesCaptureError, KubernetesLifecycleReader
@@ -238,6 +243,7 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
         try:
             if deadline <= time.monotonic():
                 return None
+            profile = self._native_profile(ctx)[1] or _VLLM_PROFILE
             actual = ctx.cprobe.engine_log_identity()
             environ, argv, expected = actual["env"], actual["argv"], ctx.env.engine.image_digest
             digest = expected.rsplit("@", 1)[-1] if _pinned_image(expected) else None
@@ -251,22 +257,19 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
                     or type(image_id) is not str or not image_id.endswith("@" + digest)
                     or not actual["container_id"] or not actual["started_at"]
                     or tail is None or not launch_argv or argv[-len(tail):] != tail
-                    or argv.count("--enable-log-requests") != 1 or argv.count("--max-log-len") != 1
-                    or argv.index("--max-log-len") + 1 >= len(argv) or argv[argv.index("--max-log-len") + 1] != "512"
-                    or "--log-config-file" in argv or "--disable-log-requests" in argv or "--logging-config" in argv
-                    or ("--log-level" in argv and (argv.count("--log-level") != 1 or argv.index("--log-level") + 1 >= len(argv)
-                        or argv[argv.index("--log-level") + 1] != "INFO"))
-                    or any(environ.get(key) != value for key, value in _ENV.items())
-                    or environ.get("VLLM_LOGGING_CONFIG_PATH") not in (None, "")):
+                    or not launch_controls_ok(argv, environ, profile)):
                 return None
             return {"container_id": actual["container_id"], "started_at": actual["started_at"],
                     "image": expected, "image_id": image_id, "image_repo_digest_verified": True,
-                    "logging_profile": "request-info-v1", "logging_controls_verified": True}
+                    "logging_profile": profile.contract_profile, "logging_controls_verified": True}
         except (KubernetesBindingError, KeyError, TypeError, ValueError):
             return None
 
     def _read(self, ctx, since, until, deadline):
         """kubectl 출력의 줄 시각으로 [since, until] 밖을 버린다. 시각 없는 줄이 있으면 불완전으로 둔다."""
+        profile = self._native_profile(ctx)[1]
+        if profile is not None and profile.kubernetes_source == CRI_SOURCE_PROFILE:
+            return self._read_cri(ctx, since, until, deadline)
         if deadline <= time.monotonic():
             return {"text": "", "returncode": None, "truncated": False, "error": "capture deadline exhausted"}
         try:
@@ -316,6 +319,48 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
             self._stop_attach()
             return {"text": "", "returncode": None, "truncated": False, "error": "NATIVE_CAPTURE_UNAVAILABLE"}
 
+    def _read_cri(self, ctx, since, until, deadline):
+        """CRI 줄만 읽는 검토된 source(`kubernetes-cri-time-v1`): 줄 시각으로 창을 자르고 attach 바이트는 쓰지 않는다.
+
+        이 계약의 사건은 한 물리 줄이라 CRI가 LF 앞 CR 하나를 지워도 사건 경계가 바뀌지 않는다. CR로 끝나는 줄은
+        parser가 gap으로 남긴다. kubectl logs는 컨테이너 stdout·stderr를 한 흐름으로 합쳐 준다.
+        """
+        if deadline <= time.monotonic():
+            return {"text": "", "returncode": None, "truncated": False, "error": "capture deadline exhausted"}
+        try:
+            result = ctx.cprobe.engine_logs(since, MAX_CAPTURE_BYTES)
+            raw, pipe = result["stdout_bytes"], result.get("capture") or {}
+            decoded = raw.decode("utf-8", "replace")
+            kept, unstamped = [], False
+            start, end = _instant(since), _instant(until)
+            segments = decoded.split("\n")
+            lines = [segment + "\n" for segment in segments[:-1]] + ([segments[-1]] if segments[-1] else [])
+            for line in lines:
+                found = _STAMP.match(line)
+                if found is None:
+                    unstamped = unstamped or bool(line.strip()); continue
+                if start <= _instant(found.group(1)) <= end:
+                    kept.append(line)
+            self._source = {"cri_raw_bytes": len(raw), "cri_raw_sha256": hashlib.sha256(raw).hexdigest(),
+                            "attach_capture": None,
+                            "alignment": {"profile": CRI_SOURCE_PROFILE, "aligned": False,
+                                          "reason": "reviewed one-line profile reads CRI line times and bytes only"}}
+            text = "".join(kept)
+            data = text.encode("utf-8")
+            return {"text": text, "stderr_text": "", "returncode": result["returncode"],
+                    "truncated": len(raw) >= MAX_CAPTURE_BYTES or bool(pipe.get("truncated")),
+                    "timed_out": bool(pipe.get("timed_out")),
+                    "source_complete": pipe.get("complete") is True and not unstamped,
+                    "pipe_capture": pipe, "decoded_stdout_bytes": len(data), "decoded_stdout_sha256": hashlib.sha256(data).hexdigest(),
+                    "raw_retained_bytes": len(raw), "raw_retained_sha256": hashlib.sha256(raw).hexdigest(),
+                    "stderr_present": bool((result.get("stderr_bytes") or b"").strip()),
+                    "window": {"since": since, "until": until},
+                    "error": "kubectl logs read failed" if result["returncode"] else None,
+                    "encoding": "kubectl logs --timestamps bytes decoded as UTF-8 and clipped to the window by line time;"
+                                " reviewed one-line profile, no attach alignment"}
+        except Exception:
+            return {"text": "", "returncode": None, "truncated": False, "error": "NATIVE_CAPTURE_UNAVAILABLE"}
+
     def _stop_attach(self):
         stream, self._attach = getattr(self, "_attach", None), None
         if stream is None:
@@ -328,11 +373,16 @@ class KubernetesLogIntegrityExecutor(LogIntegrityExecutor):
 
     def collect(self, ctx):
         if getattr(ctx.check, "collection_profile", None) != log_collection_gap.PROFILE:
-            self._source = {"alignment": {"profile": SOURCE_PROFILE, "aligned": False, "reason": "capture not reached"}}
-            try:
-                self._attach = ctx.cprobe.engine_attach(MAX_CAPTURE_BYTES)
-            except Exception:
-                self._attach = None
+            # The reviewed contract chooses the source: attach only for the attach-aligned profile (or none).
+            profile = self._native_profile(ctx)[1]
+            source_profile = profile.kubernetes_source if profile is not None else SOURCE_PROFILE
+            self._source = {"alignment": {"profile": source_profile, "aligned": False, "reason": "capture not reached"}}
+            self._attach = None
+            if source_profile == SOURCE_PROFILE:
+                try:
+                    self._attach = ctx.cprobe.engine_attach(MAX_CAPTURE_BYTES)
+                except Exception:
+                    self._attach = None
             try:
                 obs, normal, steps, summary = super().collect(ctx)
             finally:

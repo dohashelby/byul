@@ -30,6 +30,7 @@ import argparse
 from copy import deepcopy
 import json
 from pathlib import Path
+import re
 import secrets
 import tomllib
 
@@ -168,7 +169,11 @@ ENTERPRISE_DECISIONS = (ROOT / "docs/dev-1/mvp-enterprise-policy-20261116.json",
                         # Same pack (2026-12-13 user decision "개정해"): VE-NURI also approves the pinned SGLang
                         # 0.5.22 and 0.5.23 release images and the SGLang release launch command (SUP-04) for the
                         # SGLang pair run; every vLLM image and the vLLM launch stay approved.
-                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261213.json")
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261213.json",
+                        # Same pack (2026-12-18 user decision "SGLang 새 정책"): VE-NURI OBS-09 values for the
+                        # SGLang request log collector, every decision scoped `engine: sglang`; the vLLM (unscoped)
+                        # values stay as they are.
+                        ROOT / "docs/dev-1/mvp-enterprise-policy-20261218.json")
 
 
 def decision_chain_reaches(pack_ref, paths=ENTERPRISE_DECISIONS):
@@ -194,17 +199,26 @@ def decision_chain_reaches(pack_ref, paths=ENTERPRISE_DECISIONS):
     return amendments[-1]["pack_ref"] == pack_ref
 
 
-def enterprise_policy_values(pack, checks):
+_ENGINE_ID = re.compile(r"[a-z][a-z0-9_.-]{0,63}")
+
+
+def enterprise_policy_values(pack, checks, engine=None):
     """Policy values from the confirmed enterprise decision chain (base + amendments, in order).
 
     Each amendment must name the exact bytes of the document before it, and the chain
     must reach the current pack (`decision_chain_reaches`). Later decisions replace
     earlier ones for the same key.
+    A decision that names an `engine` (2026-12-18, SGLang OBS-09) applies only to a policy
+    built for that engine; `engine=None` (every vLLM call) reads only unscoped decisions,
+    so its values are the ones before engine-scoped decisions existed. The source digest
+    covers every document of the chain for every engine.
     Runtime materialization rules are not scalar policy values, so they stay
     absent and are reported by the product. Returns (values, source_document_sha256).
     """
     from hashlib import sha256
     from guard.models import canonical_json
+    if engine is not None and (type(engine) is not str or _ENGINE_ID.fullmatch(engine) is None):
+        raise ValueError("POLICY_ENGINE_INVALID")
     documents = [json.loads(path.read_bytes()) for path in ENTERPRISE_DECISIONS]
     if not decision_chain_reaches(pack.ref().model_dump(mode="json")):
         raise ValueError("POLICY_DECISION_CHAIN_CHANGED")
@@ -213,6 +227,11 @@ def enterprise_policy_values(pack, checks):
     values = {}
     for document in documents:
         for item in document["decisions"]:
+            scope = item.get("engine")
+            if scope is not None and (type(scope) is not str or _ENGINE_ID.fullmatch(scope) is None):
+                raise ValueError("POLICY_DECISION_ENGINE_INVALID")
+            if scope is not None and scope != engine:
+                continue
             if item["check_id"] in selected and (item["check_id"], item["key"]) not in runtime_keys:
                 values.setdefault(item["check_id"], {})[item["key"]] = item["value"]
     return values, sha256(canonical_json(documents)).hexdigest()

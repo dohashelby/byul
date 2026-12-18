@@ -269,17 +269,19 @@ REQ07_PROBE_TOKEN_BUDGET = 65536
 NORMAL_RECORDING_ENDS = frozenset({"PROCESS_EXIT", "SEGMENT_ROLLOVER"})
 
 
-def campaign_policy(pack, checks, deadline):
+def campaign_policy(pack, checks, deadline, engine=None):
     """The confirmed enterprise decision chain over the single-L4 campaign scope.
 
     The chain is CONFIRMED; the policy carries who confirmed its last amendment and when.
     A CONFIRMED, DECLARED policy is what the normal-boot readers bind their approval to
     (SUP-05·09·11 stopped with `*_APPROVAL_UNVERIFIED` under a DRAFT policy, 2026-12-01).
+    `engine` is the engine-named pair's engine (`--engine`): decisions scoped to that engine apply
+    (SGLang OBS-09, 2026-12-18); None (every vLLM run) reads the unscoped values only.
     """
     from datetime import datetime, timedelta
     from guard.models import DataOrigin, Policy, PolicyStatus, new_id, utcnow
     from tools import campaign_config as campaign
-    values, source = campaign.enterprise_policy_values(pack, checks)
+    values, source = campaign.enterprise_policy_values(pack, checks, engine=engine)
     authority = json.loads(campaign.ENTERPRISE_DECISIONS[-1].read_bytes())["authority"]
     confirmed_at = datetime.fromisoformat(authority["decided_at"].replace("Z", "+00:00"))
     return Policy(id=new_id("POL"), data_origin=DataOrigin.DECLARED, status=PolicyStatus.CONFIRMED,
@@ -1684,10 +1686,10 @@ def execute(args):
     try:
         pack = load_pack(stock.UPDATE / "packs/PACK-BASELINE")
         checks = campaign.single_gpu_checks(pack)
-        policy = campaign_policy(pack, checks, deadline)
+        engine = getattr(args, "engine", None)
+        policy = campaign_policy(pack, checks, deadline, engine=engine)
         stock.save(export, "policy.json", policy.model_dump(mode="json"))
         pair = getattr(args, "pair", None)
-        engine = getattr(args, "engine", None)
         if engine is None:
             # Without a pair the call is exactly the MVP one (the existing stand-ins take only the reference).
             approved, releases = (stock.preflight(args.reference) if pair is None
@@ -2258,7 +2260,7 @@ def preboot(args):
         result["sensor_overlay_conditions"] = sensor_overlay_conditions(states)
         if set(STARTUP_TRACE_CHECKS) & set(checks):
             # The same owned startup trace as the campaign goes into each version's cache (the Pod spec is unchanged).
-            policy = campaign_policy(pack, checks, deadline)
+            policy = campaign_policy(pack, checks, deadline, engine=getattr(args, "engine", None))
             for side, state in states.items():
                 try:
                     state["startup_trace"] = startup_trace_profile(state["release"], policy.source_document_sha256,
@@ -2779,7 +2781,7 @@ def requalify(args):
             raise ValueError("REQUALIFY_CHAIN_OWNERSHIP_REFUSED")
         if set(STARTUP_TRACE_CHECKS) & set(checks):
             # The same owned startup trace as the campaign (the Pod spec is unchanged by it).
-            policy = campaign_policy(pack, checks, deadline)
+            policy = campaign_policy(pack, checks, deadline, engine=getattr(args, "engine", None))
             for side, state in states.items():
                 try:
                     state["startup_trace"] = startup_trace_profile(state["release"], policy.source_document_sha256,

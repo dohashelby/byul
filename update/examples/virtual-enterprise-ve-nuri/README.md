@@ -7,7 +7,8 @@
 판본 올림 시나리오 확장(같은 팩 @41):
 - 7번째 개정 `mvp-enterprise-policy-20261211.json`(2026-12-11 사용자 결정)은 SUP-04 승인 이미지에 vLLM 0.32.0·0.33.0 고정 이미지를 더했다.
 - 8번째 개정 `mvp-enterprise-policy-20261213.json`(2026-12-13 사용자 결정)은 SUP-04 승인 이미지에 SGLang 0.5.22·0.5.23 고정 이미지를 더했다. 승인 기동(`approved_launch`)도 SGLang 기동 명령 `python3 -m sglang.launch_server`를 더한 목록(`entrypoints`)으로 바꿨다.
-- 두 개정 모두 기존 vLLM 값은 남긴다. 이 폴더의 판본별 예시 정책(`policy-vllm0300.json`·`policy-vllm0310.json`)은 0.30·0.31 입력이라 그대로 둔다.
+- 9번째 개정 `mvp-enterprise-policy-20261218.json`(2026-12-18 사용자 결정 "SGLang 새 정책")은 OBS-09의 세 키(`collector_profile` `guard-sglang-request-log-v1`, `required_trusted_fields` [timestamp, event], `client_request_id_trust` `untrusted_correlation`)를 `engine: "sglang"` 범위로만 둔다. SGLang 쌍 정책(`--engine sglang`)에만 적용되고, vLLM 쌍의 OBS-09 값(`guard-vllm-native-info-v1`, process·level·source)은 그대로다.
+- 세 개정 모두 기존 vLLM 값은 남긴다. 이 폴더의 판본별 예시 정책(`policy-vllm0300.json`·`policy-vllm0310.json`)은 0.30·0.31 입력이라 그대로 둔다.
 
 ## 원칙: 판정 결과에 맞춘 값이 아님
 

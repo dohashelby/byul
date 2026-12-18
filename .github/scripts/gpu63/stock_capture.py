@@ -650,14 +650,34 @@ def _launch_addition(row, key, code):
     return list(value["args"]), dict(value["environment"])
 
 
-def release_request_logging_declaration(row):
+def release_request_logging_declaration(row, release=None):
     """The campaign's test-only request logging (OBS-09, 2026-12-04) in the release row's own spelling.
 
-    `profile` is None: no reviewed native log contract exists for this release, so OBS-09 does not admit
-    the declaration as one (its own gap); the declaration records exactly what the launch adds.
+    `profile` names the reviewed native log contract of the exact release (`release`: engine, version,
+    image) when one exists and its launch arguments and environment equal the row's (2026-12-18, SGLang
+    request log contract). Otherwise it is None and OBS-09 does not admit the declaration as one (its own
+    gap). The declaration records exactly what the launch adds either way.
     """
     args, environment = _launch_addition(row, "request_logging", "MAIN_REQUEST_LOGGING_RELEASE_UNSUPPORTED")
-    return {"schema": REQUEST_LOGGING_SCHEMA, "profile": None, "args": args, "environment": environment}
+    return {"schema": REQUEST_LOGGING_SCHEMA, "profile": _release_log_contract_profile(release, args, environment),
+            "args": args, "environment": environment}
+
+
+def _release_log_contract_profile(release, args, environment):
+    """The reviewed native log contract profile of `release` whose launch is exactly `args`/`environment`, or None."""
+    if type(release) is not dict:
+        return None
+    from guard.adapters.engine_provider import get_provider
+    try:
+        contract = get_provider(release.get("engine", "vllm")).evidence_contract(
+            "native_log_contract", release["image"], release["version"])
+        launch = contract.get("launch") if type(contract) is dict else None
+        if (type(launch) is not dict or launch.get("args") != args or contract.get("environment") != environment
+                or type(contract.get("profile")) is not str):
+            return None
+        return contract["profile"]
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None
 
 
 def release_responses_store_declaration(row):
@@ -714,8 +734,9 @@ def render_stock_side(host_root, run, release, model, *, collection_probe=False,
     if (type(directories) is not list or not directories or len(set(directories)) != len(directories)
             or any(type(name) is not str or not _CACHE_DIRECTORY.fullmatch(name) for name in directories)):
         raise ValueError("MAIN_RELEASE_CACHE_DIRECTORIES_INVALID")
-    additions = [declare(row) for wanted, declare in ((request_logging, release_request_logging_declaration),
-                                                      (responses_store, release_responses_store_declaration)) if wanted]
+    additions = [declare(row) for wanted, declare in (
+        (request_logging, lambda selected: release_request_logging_declaration(selected, release)),
+        (responses_store, release_responses_store_declaration)) if wanted]
     extra = [arg for addition in additions for arg in addition["args"]]
     raw, probe_raw, metadata = lab.render(
         UPDATE / "tests/fixtures/aws-handoff-20261026", generation=generation, profile="reference",

@@ -24,7 +24,17 @@
       "file": "python/sglang/srt/plugins/hook_registry.py",
       "size": 16254,
       "sha256": "0144d8c3e5ee294322894f88b8ad3bd49edad15c124650e4e834d0366815dc7d"
+    },
+    {
+      "file": "python/sglang/srt/utils/log_utils.py",
+      "size": 2203,
+      "sha256": "aa0c540a2c171c54412ab07655705fd057feeef9c45e67b0fc5f30dcedb066f7"
+    },
+    {
+      "file": "python/sglang/srt/utils/request_logger.py",
+      "size": 12002,
+      "sha256": "d251e50b83fc6bd5723676d3b04114ea38780ccbfa81a3179835c334d1e01463"
     }
   ],
-  "modifications": "Files retained unchanged (verbatim tag source bytes). Used by the SUP-10 supply-window probe tests as the loader files of a fake installed sglang package; the other package modules are test stand-ins written by the test."
+  "modifications": "Files retained unchanged (verbatim tag source bytes). Used by the SUP-10 supply-window probe tests as the loader files of a fake installed sglang package; the other package modules are test stand-ins written by the test. python/sglang/srt/utils/log_utils.py and python/sglang/srt/utils/request_logger.py (added 2026-12-18) are the OBS-09 request log formatter and writer pinned by adapters/assets/sglang_native_log_contract_rows.json; tests/test_sglang_native_log_rows.py recomputes their pins and reviewed spans."
 }

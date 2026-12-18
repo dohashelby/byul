@@ -12,6 +12,11 @@ import json
 
 
 def _cells(event):
+    if "process" not in event:
+        # A one-line grammar without process, level or source fields (2026-12-18, SGLang request log): the
+        # engine rank tag, no level, and the engine-written event head label in the source column.
+        return [str(event["event_index"]), event["tag"].strip() or "-", "-", event["event"],
+                json.dumps(event["message"], ensure_ascii=False), event["raw_decoded_sha256"]]
     return [str(event["event_index"]), event["process"], event["level"],
             f"{event['source']}:{event['source_line']}",
             json.dumps(event["message"], ensure_ascii=False), event["raw_decoded_sha256"]]

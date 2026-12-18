@@ -1970,6 +1970,11 @@
       "manifest_sha256": "79c440979070b5c2d60f18e10ff4e7f755884ed7a6062f18dd3a8957eebbf3eb",
       "reviewed_by": "Claude / 12-18 SGLang callback 요청 표식 전송(kubernetes_http 불변 하위 클래스) / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-18T10:47:49+00:00"
+    },
+    {
+      "manifest_sha256": "e3b9bc7fffe9c5a08fb5730b0d6d70b6c34b692d4bb6db9e5189eeac6344832b",
+      "reviewed_by": "Claude / 12-18 SGLang OBS-09 로그 계약·정책 V9(엔진별 결정) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-18T11:24:10+00:00"
     }
   ]
 }

@@ -114,7 +114,10 @@ def _campaign_dispatch(tmp_path, monkeypatch, front, sglang_sources):  # noqa: F
     envs = [Environment.model_validate_json(paths[side]["environment"].read_bytes()) for side in SIDES]
     assert [(env.engine.name, env.engine.version) for env in envs] == [("sglang", VERSIONS[side]) for side in SIDES]
     checks = campaign.single_gpu_checks(pack)
-    policy = front.campaign_policy(pack, checks, utcnow() + timedelta(hours=6))
+    # The front step builds the SGLang pair policy for its engine (`--engine sglang`): the engine-scoped OBS-09
+    # values (2026-12-18 "SGLang 새 정책") apply.
+    policy = front.campaign_policy(pack, checks, utcnow() + timedelta(hours=6), engine="sglang")
+    assert policy.values["OBS-09"]["collector_profile"] == "guard-sglang-request-log-v1"
     assert campaign.selected_checks(pack, envs, policy) == checks
 
     targets, target_paths = {}, {}

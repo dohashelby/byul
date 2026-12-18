@@ -1,0 +1,220 @@
+{
+  "schema": "guard-sglang-native-log-contract-rows/1",
+  "note": "One row per SGLang release: the reviewed request log contract OBS-09 reads (user decision 2026-12-18 \"SGLang 새 정책\"). images, source_commit and the contract launch args/environment equal the release row (sglang_release_profiles.json launch.request_logging). contract_sha256 is the canonical JSON digest (sorted keys, compact separators, UTF-8) of contract; the review record is bound by its file SHA-256 and repeats each row. Values were computed with shell tools (jq -cS, shasum), not by running Python; tests/test_sglang_native_log_rows.py recomputes them. Tag-source candidate pins, not installed bytes. Do not edit by hand.",
+  "rows": [
+    {
+      "name": "native_log_contract",
+      "engine": "sglang",
+      "version": "0.5.22",
+      "images": [
+        "docker.io/lmsysorg/sglang@sha256:5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e",
+        "lmsysorg/sglang@sha256:5fc09edb6a0bb1d5b6992b543723c66d08f86d7a507e951e87e0d05db4ac766e"
+      ],
+      "source_commit": "baa9befa381511cd4d56f83980951e5a45fffc6d",
+      "pin_status": "candidate_pin",
+      "review_record": "sglang_obs09_native_log_review.json",
+      "review_record_sha256": "908566e3df27cffdc1c7f033b0c93333e4885ab0031ceb40ade3f76b444ce600",
+      "contract_sha256": "d49cc9a1e9e842049829e2120d881f0f31d4008b8362e0bac3f07ab9a7fbde9d",
+      "contract": {
+        "profile": "sglang-request-log-text/1",
+        "collector_profile": "guard-sglang-request-log-v1",
+        "external_request_id_trust": "untrusted_correlation",
+        "trusted_fields": [
+          "timestamp",
+          "event"
+        ],
+        "line_grammar": "bracketed-asctime/1",
+        "launch": {
+          "args": [
+            "--log-requests",
+            "--log-requests-level",
+            "2"
+          ],
+          "argv_family": "--log-requests",
+          "empty_env": [
+            "SGLANG_LOGGING_CONFIG_PATH",
+            "SGLANG_LOG_REQUEST_HEADERS"
+          ],
+          "forbidden_args": [
+            "--config"
+          ]
+        },
+        "environment": {},
+        "request_id": {
+          "body_field": "rid",
+          "override_headers": [
+            "x-request-id",
+            "x-override-rid"
+          ],
+          "response_id_prefix": ""
+        },
+        "trial_event": {
+          "label": "Receive",
+          "head": "Receive: obj=GenerateReqInput(rid=",
+          "id_render": "python_repr",
+          "after_id": ", ",
+          "tail": ")"
+        },
+        "event_heads": {
+          "Receive OpenAI: obj=": "ReceiveOpenAI",
+          "Receive: obj=": "Receive",
+          "Finish: obj=": "Finish"
+        },
+        "kubernetes_source": "kubernetes-cri-time-v1",
+        "custom_config_allowed": false,
+        "pin_status": "candidate_pin",
+        "request_logger_sha256": "d251e50b83fc6bd5723676d3b04114ea38780ccbfa81a3179835c334d1e01463",
+        "log_utils_sha256": "aa0c540a2c171c54412ab07655705fd057feeef9c45e67b0fc5f30dcedb066f7",
+        "sources": [
+          {
+            "path": "sglang/srt/utils/request_logger.py",
+            "sha256": "d251e50b83fc6bd5723676d3b04114ea38780ccbfa81a3179835c334d1e01463",
+            "lines": "45-238,242-289"
+          },
+          {
+            "path": "sglang/srt/utils/log_utils.py",
+            "sha256": "aa0c540a2c171c54412ab07655705fd057feeef9c45e67b0fc5f30dcedb066f7",
+            "lines": "15-32,48-57"
+          },
+          {
+            "path": "sglang/srt/managers/tokenizer_manager.py",
+            "sha256": "c4300627da6161c7ec52998a4bf7ae13d19acf7bf3d075ed9de991097a73f355",
+            "lines": "721-729,903-937,2029-2033"
+          },
+          {
+            "path": "sglang/srt/managers/io_struct.py",
+            "sha256": "3d01e239ffb7918d7ab6959544007d8ec785932f548430b8dac8243a0afbbec0",
+            "lines": "176-180"
+          },
+          {
+            "path": "sglang/srt/entrypoints/openai/serving_completions.py",
+            "sha256": "642466ebe647f405daf2ac01877b75d9bbd833b6303a32911d2274dd2a08836d",
+            "lines": "134,638-640"
+          },
+          {
+            "path": "sglang/srt/entrypoints/openai/serving_base.py",
+            "sha256": "7ba9861f05e35aae3d3612c0f4a3a333a343e9dc24d6935f2a42012f5be3662a",
+            "lines": "86-90"
+          },
+          {
+            "path": "sglang/srt/utils/common.py",
+            "sha256": "5423d1bb153e72852306934ab56ee0b3eccab8b3ec6395dc9da0fea79f7e74da",
+            "lines": "2572-2591"
+          },
+          {
+            "path": "sglang/srt/arg_groups/fields/observability.py",
+            "sha256": "b8b5086afdff9fcbc65934b1fbf948188067cebc822cc67452881dbc78c1ce92",
+            "lines": "36-57"
+          }
+        ]
+      }
+    },
+    {
+      "name": "native_log_contract",
+      "engine": "sglang",
+      "version": "0.5.23",
+      "images": [
+        "docker.io/lmsysorg/sglang@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5",
+        "lmsysorg/sglang@sha256:f7876bef696ccf9cf75a2bf7ccb82970f5fac577f082fb8ca95c9a59d2160eb5"
+      ],
+      "source_commit": "297e54fd105e974cdf401e5b4d20253a22c16f90",
+      "pin_status": "candidate_pin",
+      "review_record": "sglang_obs09_native_log_review.json",
+      "review_record_sha256": "908566e3df27cffdc1c7f033b0c93333e4885ab0031ceb40ade3f76b444ce600",
+      "contract_sha256": "a07777da419fc17820326219880dcff14635b662bc76afa848910468d0a49305",
+      "contract": {
+        "profile": "sglang-request-log-text/1",
+        "collector_profile": "guard-sglang-request-log-v1",
+        "external_request_id_trust": "untrusted_correlation",
+        "trusted_fields": [
+          "timestamp",
+          "event"
+        ],
+        "line_grammar": "bracketed-asctime/1",
+        "launch": {
+          "args": [
+            "--log-requests",
+            "--log-requests-level",
+            "2"
+          ],
+          "argv_family": "--log-requests",
+          "empty_env": [
+            "SGLANG_LOGGING_CONFIG_PATH",
+            "SGLANG_LOG_REQUEST_HEADERS"
+          ],
+          "forbidden_args": [
+            "--config"
+          ]
+        },
+        "environment": {},
+        "request_id": {
+          "body_field": "rid",
+          "override_headers": [
+            "x-request-id",
+            "x-override-rid"
+          ],
+          "response_id_prefix": ""
+        },
+        "trial_event": {
+          "label": "Receive",
+          "head": "Receive: obj=GenerateReqInput(rid=",
+          "id_render": "python_repr",
+          "after_id": ", ",
+          "tail": ")"
+        },
+        "event_heads": {
+          "Receive OpenAI: obj=": "ReceiveOpenAI",
+          "Receive: obj=": "Receive",
+          "Finish: obj=": "Finish"
+        },
+        "kubernetes_source": "kubernetes-cri-time-v1",
+        "custom_config_allowed": false,
+        "pin_status": "candidate_pin",
+        "request_logger_sha256": "1882805d725d04b928887bf7953d80275f377d2fd8439c2e4fca5d40ddbd2e8f",
+        "log_utils_sha256": "aa0c540a2c171c54412ab07655705fd057feeef9c45e67b0fc5f30dcedb066f7",
+        "sources": [
+          {
+            "path": "sglang/srt/utils/request_logger.py",
+            "sha256": "1882805d725d04b928887bf7953d80275f377d2fd8439c2e4fca5d40ddbd2e8f",
+            "lines": "50-243,246-313"
+          },
+          {
+            "path": "sglang/srt/utils/log_utils.py",
+            "sha256": "aa0c540a2c171c54412ab07655705fd057feeef9c45e67b0fc5f30dcedb066f7",
+            "lines": "15-32,48-57"
+          },
+          {
+            "path": "sglang/srt/managers/tokenizer_manager.py",
+            "sha256": "bc18c6a24cb43329d4180d7a90b58533684e0f7787deb93b71397ff5ef7c38ba",
+            "lines": "736-744,902-936,2030-2034"
+          },
+          {
+            "path": "sglang/srt/managers/io_struct.py",
+            "sha256": "0518aa62b3d864be6f4d76a7fcf14720a2f5854b557df19ddd8ea717de62cb57",
+            "lines": "176-180"
+          },
+          {
+            "path": "sglang/srt/entrypoints/openai/serving_completions.py",
+            "sha256": "3cbac5afe3aef96e66e583a899cdc8f875696558a942919426d5068937b782aa",
+            "lines": "134,639-641"
+          },
+          {
+            "path": "sglang/srt/entrypoints/openai/serving_base.py",
+            "sha256": "6bc4a06b15dfb33fab941089efdb8517b1d00b059c34a4dfa225e081cef70442",
+            "lines": "93-97"
+          },
+          {
+            "path": "sglang/srt/utils/common.py",
+            "sha256": "60c3b514fcaba47dce2b1f7b74484db809c0d635ba646d94554552170cf01d73",
+            "lines": "2618-2637"
+          },
+          {
+            "path": "sglang/srt/arg_groups/fields/observability.py",
+            "sha256": "b8b5086afdff9fcbc65934b1fbf948188067cebc822cc67452881dbc78c1ce92",
+            "lines": "36-57"
+          }
+        ]
+      }
+    }
+  ]
+}

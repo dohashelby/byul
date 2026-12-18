@@ -9,11 +9,10 @@ from __future__ import annotations
 import hashlib
 import re
 
+from guard.adapters.vllm_native_log_profile import COLLECTOR_PROFILE as PROFILE, TRUSTED_FIELDS
 
-PROFILE = "guard-vllm-native-info-v1"
 MAX_CAPTURE_BYTES = 131072
 MAX_EVENTS = 128
-TRUSTED_FIELDS = ("process", "level", "source")
 _DOCKER = re.compile(r"^(?P<timestamp>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z) ")
 _PREFIX = re.compile(
     r"^(?P<prefix>\((?P<process>[A-Za-z0-9_. -]{1,64}) pid=(?P<pid>[1-9][0-9]{0,10})\) "
@@ -140,4 +139,96 @@ def parse_native_info(text: str, *, markers: tuple[str, ...] = (), max_events: i
             "parser_version": "0.1.0", "capture_encoding": "UTF-8 decoded Docker CLI text; not daemon bytes",
             "decoded_capture_sha256": _sha(text), "decoded_capture_bytes": len(encoded),
             "trusted_fields": list(TRUSTED_FIELDS), "events": events,
+            "ignored_other_format_lines": ignored, "gaps": sorted(set(gaps)), "complete": not gaps}
+
+
+# Closed bracketed-asctime grammar (2026-12-18, SGLang request log): "[YYYY-MM-DD HH:MM:SS(.mmm)?
+# (rank tag)*] <message>" after the CRI line time. A contract can select this grammar; it never supplies
+# a pattern. The rank tag is the engine's general logger prefix (" TP0", " DP0 TP0", ...); request log
+# records carry none.
+_BRACKETED = re.compile(
+    r"^\[(?P<timestamp>[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{3})?)"
+    r"(?P<tag>(?: (?:DP|PP|ATTN_CP|MOE_DP|TP|EP)[0-9]{1,6})*)\] (?P<message>.*)$")
+BRACKETED_GRAMMAR = "bracketed-asctime/1"
+TERMINAL_CR_GAP = "native physical line ends with a carriage return"
+_TRIAL_SPLIT = re.compile(r"[\r\n]")
+
+
+def parse_native_log(text: str, *, markers: tuple[str, ...] = (), max_events: int = MAX_EVENTS,
+                     wrapped_access_process: str | None = None, profile=None) -> dict:
+    """Parse with the line grammar of `profile` (a `native_log_profiles.NativeLogProfile`).
+
+    None or the vLLM grammar is `parse_native_info` unchanged. `bracketed-asctime/1` is the closed
+    one-line grammar below; any other grammar is refused.
+    """
+    if profile is None or profile.line_grammar != BRACKETED_GRAMMAR:
+        if profile is not None and not profile.legacy:
+            raise ValueError("unsupported native log grammar")
+        return parse_native_info(text, markers=markers, max_events=max_events,
+                                 wrapped_access_process=wrapped_access_process)
+    if wrapped_access_process is not None:
+        raise ValueError("the bracketed grammar has no reviewed wrapper profile")
+    return _parse_bracketed(text, markers=markers, max_events=max_events, profile=profile)
+
+
+def _parse_bracketed(text, *, markers, max_events, profile):
+    """One event per CRI-stamped bracketed physical line; there is no continuation.
+
+    The engine renders request IDs with repr(), so CR/LF in an ID never splits a record. A physical
+    line ending in CR, or an unmatched non-empty line that starts with "[" or carries a fragment of a
+    trial ID (IDs split on CR/LF), is an evidence gap. Other unmatched lines (for example uvicorn access
+    lines) are counted and ignored. The message stays opaque; the event label comes only from the
+    profile's closed event heads.
+    """
+    if type(text) is not str or type(max_events) is not int or not 1 <= max_events <= MAX_EVENTS:
+        raise ValueError("bounded decoded text and event count required")
+    if type(markers) is not tuple or any(type(marker) is not str for marker in markers):
+        raise ValueError("trial markers must be text")
+    fragments = tuple(sorted({part for marker in markers for part in _TRIAL_SPLIT.split(marker) if part}))
+    encoded = text.encode("utf-8")
+    gaps, events, ignored = [], [], 0
+    if len(encoded) >= MAX_CAPTURE_BYTES:
+        gaps.append("decoded CLI capture reached the 128 KiB bound")
+    if "\ufffd" in text:
+        gaps.append("UTF-8 decoding replacement makes original bytes unavailable")
+    if text and not text.endswith("\n"):
+        gaps.append("decoded CLI capture ends inside a physical line")
+    offset = 0
+    physical = text.split("\n")
+    for number, segment in enumerate(physical):
+        if number == len(physical) - 1 and segment == "":
+            continue
+        terminated = number < len(physical) - 1
+        raw = segment + ("\n" if terminated else "")
+        end = offset + len(raw.encode("utf-8"))
+        docker = _DOCKER.match(segment)
+        native = segment[docker.end():] if docker else segment
+        if native.endswith("\r"):
+            gaps.append(TERMINAL_CR_GAP)
+            offset = end
+            continue
+        matched = _BRACKETED.match(native) if docker else None
+        if matched:
+            if len(events) >= max_events:
+                gaps.append("native event count reached its bound")
+                break
+            message = matched["message"]
+            event = {"tag": matched["tag"], "event": profile.event_label(message),
+                     "native_timestamp": matched["timestamp"], "docker_timestamp": docker["timestamp"],
+                     "message": message, "message_trust": "untrusted_opaque",
+                     "start_offset": offset, "end_offset": end, "physical_lines": 1}
+            event["raw_decoded_sha256"] = _sha(encoded[offset:end].decode("utf-8"))
+            event["message_sha256"] = _sha(message)
+            event["event_index"] = len(events)
+            events.append(event)
+        elif native.strip():
+            ignored += 1
+            if native.startswith("[") or any(fragment in native for fragment in fragments):
+                gaps.append("trial/native-looking physical line has an unsupported prefix")
+        offset = end
+    return {"schema": "guard-native-log-events/1", "collector_profile": profile.collector_profile,
+            "parser_version": "0.1.0", "line_grammar": BRACKETED_GRAMMAR,
+            "capture_encoding": "UTF-8 decoded CLI text; not daemon bytes",
+            "decoded_capture_sha256": _sha(text), "decoded_capture_bytes": len(encoded),
+            "trusted_fields": list(profile.trusted_fields), "events": events,
             "ignored_other_format_lines": ignored, "gaps": sorted(set(gaps)), "complete": not gaps}

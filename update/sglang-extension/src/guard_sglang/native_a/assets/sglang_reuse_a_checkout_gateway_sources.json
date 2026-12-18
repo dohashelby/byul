@@ -5,13 +5,13 @@
   "source_status": "LOCAL_REVIEWED_SOURCE_CANDIDATE",
   "sources": [
     {
-      "bytes": 29308,
+      "bytes": 30492,
       "path": "serving_runtime/gateway/http_handler.py",
       "reviewed_functions": [
         "Handler.handle_one_request",
         "Handler.do_POST"
       ],
-      "sha256": "97c8df579c11a9cc750abd2e13d74def048a4785754167a9eb35c515131d1343"
+      "sha256": "d6d4a603df255f2355620b5fc03200baae3c19a9029fe251b1e2e11ef35eabe4"
     },
     {
       "bytes": 31207,

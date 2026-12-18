@@ -10,7 +10,7 @@ from pathlib import Path
 RUNTIME_SOURCE={
  'serving_runtime.gateway.auth':'7f619efb9b852eaa3a360127827097f423f569bce6ad229ce266f9b25cce97f7',
  'serving_runtime.gateway.request_flow':'40e58fe32db6065f0b59e5a8c8f35068f17d895f5aa0ae1d954b29375c9ed483',
- 'serving_runtime.gateway.http_handler':'97c8df579c11a9cc750abd2e13d74def048a4785754167a9eb35c515131d1343',
+ 'serving_runtime.gateway.http_handler':'d6d4a603df255f2355620b5fc03200baae3c19a9029fe251b1e2e11ef35eabe4',
  'serving_runtime.gateway.validator':'dd9623f268ec6a6a894d6a3efbe9bd49ca4e275098931707206a6583c5e72c9e',
  'serving_runtime.gateway.request_validation':'d7dd0847795bd0150831ef78033780ffb96c214adbffd31df0757f488a0e6904'}
 LEGACY_LF={

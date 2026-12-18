@@ -38,7 +38,7 @@ export default defineConfig({
           includeDependenciesRecursively: false,
           groups: [
             { name: "runtime-ui", test: /[\\/]pages[\\/]runtime[\\/](?:RuntimeCheckLinks\.(?:tsx|module\.css)|ui[\\/]RuntimeChrome\.tsx)$/ },
-            { name: "runtime-views", test: /[\\/]pages[\\/]runtime[\\/][^\\/]+(?:Page|Drawer)\.tsx$/ },
+            { name: "runtime-views", test: /[\\/]pages[\\/]runtime[\\/](?:[^\\/]+(?:Page|Drawer)\.tsx|KvTrend\.tsx|(?:kvWindow|requestStats)\.ts|KvReusePage\.module\.css)$|[\\/]lib[\\/]kvReuse\.ts$/ },
             { name: "table-ui", test: /[\\/]components[\\/](?:DataTable|Pagination|Value|DetailPanel|UnknownTargetNotice)\.tsx$/ },
           ],
         },

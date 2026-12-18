@@ -1965,6 +1965,11 @@
       "manifest_sha256": "4634b52c6282b5e39a7180ff49b7e6cd5174aec9b934a414c34944be2cc087f2",
       "reviewed_by": "Claude / 12-18 SGLang REQ-17·18 callback 관측(엔진 중립 cohort 행) / B 검토 면제(사용자 결정 5, 2026-11-12)",
       "reviewed_at": "2026-12-18T04:06:03+00:00"
+    },
+    {
+      "manifest_sha256": "79c440979070b5c2d60f18e10ff4e7f755884ed7a6062f18dd3a8957eebbf3eb",
+      "reviewed_by": "Claude / 12-18 SGLang callback 요청 표식 전송(kubernetes_http 불변 하위 클래스) / B 검토 면제(사용자 결정 5, 2026-11-12)",
+      "reviewed_at": "2026-12-18T10:47:49+00:00"
     }
   ]
 }

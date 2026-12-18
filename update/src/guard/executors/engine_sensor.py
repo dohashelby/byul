@@ -520,6 +520,11 @@ class EngineSensorExecutor:
                 binary=self.cfg.get('kubectl_binary', 'kubectl'))
         elif 'gateway_target' in self.cfg and check.id != 'REQ-15':
             raise ValueError('ENGINE_SENSOR_GATEWAY_TARGET_UNSUPPORTED')
+        if transport is None and carrier is not None:
+            # A body request carrier (2026-12-18, SGLang): the same closed request shape, checked on a legacy copy.
+            from guard.runtime.engine_callback_carrier_http import KubernetesCarrierHTTP
+            transport = KubernetesCarrierHTTP(target, env, duration=duration, carrier=carrier,
+                binary=self.cfg.get('kubectl_binary', 'kubectl'), profile=ENGINE_CALLBACK_PROFILE)
         if transport is None:
             transport = KubernetesHTTP(target, env, duration=duration,
                 binary=self.cfg.get('kubectl_binary', 'kubectl'), profile=ENGINE_CALLBACK_PROFILE)

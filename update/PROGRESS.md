@@ -70,7 +70,17 @@
     - OBS-09: 시험 7개가 모두 도달했고 위반은 0이다. 경계 보존·신원 확인도 참이다. 팩 문자열 규칙 하나 때문에 PASS(조건 미충족 태그)다.
     - REQ-07은 위반 확인(MEDIUM이라 PASS)이다. FAIL은 PLT-08·SUP-05·07·12로 그대로다.
     - 노드는 11:54에 시작해 13:30에 정지했다(약 96분, 약 $2.0). 정지와 SSH 규칙 삭제를 확인했다.
-- 다음 단계: level 1로 GPU 재실측(REQ-20 회복과 OBS-09 level 1 확인).
+  - 실측 campaign-e9451cee3225(e4e5a66e, level 1, RPT-01MA4W0N7ZD9NX49152STQAVXS, official):
+    - 두 판본 43개 중 42개 COMPLETED, ABORTED는 REQ-17 하나다(후보 판본은 기준 판본을 따라감). NOT_RUN 0, 실행기 실패 0이다.
+    - REQ-20이 두 판본 모두 COMPLETED로 돌아왔다(기동 로그 결속 유지).
+    - OBS-09는 level 1에서도 시험 7개 도달, 위반 0, 신원·경계 확인이다(팩 문자열 규칙 때문에 PASS[조건 미충족]).
+    - REQ-12·REQ-18·LIF-12·SUP-10·PLT-09는 사유 없는 검증 PASS다. FAIL은 PLT-08·SUP-05·07·12로 그대로다.
+    - REQ-17은 로그 잡음이 줄어 교차 AUC가 93.4%가 됐다. present 중앙값 87ms, absent 89ms로 두 부분 모두 같았다. 엔진 교차 적중은 0이다.
+      - 다른 salt로 같은 prompt를 보내면 일관되게 약 2ms 빠르다. radix key는 소스상 salt로 나뉘고, 앞단에 prompt 내용 캐시도 보이지 않는다. 원인은 모른다.
+      - 규칙(`timing_gap_without_native_hit`)상 판단할 수 없어 ABORTED다. 영향도 MEDIUM이라 판정은 PASS(사유 태그)다.
+      - 원인을 가리려면 별도 기동 실험(예: radix cache를 끄고 차이가 남는지)이 필요하다. 한 번 기동 일괄 범위 밖이라 하지 않았다.
+    - 노드는 13:59에 시작해 15:51에 정지했다(약 113분, 약 $2.4). 정지와 SSH 규칙 삭제를 확인했다.
+- 다음 단계: REQ-17 처리 방향은 사용자 결정이다. 시간 차를 위반 근거로 볼지, 원인 실험을 할지, 판단 불가로 둘지 정해야 한다. 남은 동등성 항목은 LIF-07·LIF-14, LIF-10 `asgi_transport`다(vLLM도 미검증).
 - 막힌 것: 없음. 기본 기동은 overlap scheduling이 켜져 있어 scheduler 범위 검증(`qualified_single_scheduler`)은 미충족으로 남는다. 관측 조건이므로 기동 인자는 바꾸지 않는다.
 
 ## 2026-12-17 — SGLang 공급 기동 5개(LIF-01, SUP-05·09·10·11)를 공급 창 별도 소유 Pod로 연다(사용자 결정 "별도 Pod로 열어")
